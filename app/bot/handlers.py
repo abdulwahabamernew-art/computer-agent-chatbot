@@ -1,5 +1,12 @@
 import logging
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    Update,
+)
 from telegram.constants import ChatAction
 from telegram.ext import (
     Application,
@@ -17,6 +24,76 @@ from app.db.models import Customer, Order
 from app.services import store_tools
 
 logger = logging.getLogger(__name__)
+
+
+# ---------- Phase 1: persistent bottom tabs (Reply Keyboard) ----------
+# These button labels arrive as normal text messages. They must match EXACTLY
+# (after strip) in handle_text_message, where they are handled BEFORE the AI
+# agent so navigation is instant and free. Keep labels short (Telegram wraps
+# long labels awkwardly) and never reuse a label for two different actions.
+
+TAB_LAPTOPS = "💻 لابتوبات"
+TAB_NETWORK = "🌐 شبكات وإنترنت"
+TAB_CAMERAS = "📹 كاميرات مراقبة"
+TAB_COMPONENTS = "🧩 تجميعات وقطع"
+TAB_ACCESSORIES = "🎧 إكسسوارات وكابلات"
+TAB_CART = "🛒 سلتي"
+TAB_ORDERS = "📦 طلباتي"
+TAB_BEST = "🏆 الأكثر مبيعاً"
+TAB_BUNDLES = "🎁 الباقات والعروض"
+TAB_OFFERS = "🔥 عروض اليوم"
+TAB_HELP = "❓ مساعدة وأسئلة شائعة"
+TAB_HUMAN = "👨‍💼 تحدث مع موظف"
+
+# Tab label -> catalog search mapping (category/subcategory keywords, same
+# mechanism as the inline category buttons: category ilike on either field).
+TAB_CATEGORIES = {
+    TAB_LAPTOPS: "Laptops",
+    TAB_NETWORK: "Networking",
+    TAB_CAMERAS: "Cameras",
+    TAB_COMPONENTS: "Components",
+    TAB_ACCESSORIES: "Accessories",
+}
+
+
+def _tabs_keyboard() -> ReplyKeyboardMarkup:
+    """Persistent bottom tabs shown under the chat input at all times."""
+    return ReplyKeyboardMarkup(
+        [
+            [KeyboardButton(TAB_LAPTOPS), KeyboardButton(TAB_NETWORK)],
+            [KeyboardButton(TAB_CAMERAS), KeyboardButton(TAB_COMPONENTS)],
+            [KeyboardButton(TAB_ACCESSORIES), KeyboardButton(TAB_CART)],
+            [KeyboardButton(TAB_ORDERS), KeyboardButton(TAB_BEST)],
+            [KeyboardButton(TAB_BUNDLES), KeyboardButton(TAB_OFFERS)],
+            [KeyboardButton(TAB_HELP), KeyboardButton(TAB_HUMAN)],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
+
+# Telegram native command menu (the "/" button / menu button). Descriptions
+# are shown to customers before they type anything.
+BOT_COMMANDS = [
+    BotCommand("start", "🏠 القائمة الرئيسية والأقسام"),
+    BotCommand("best", "🏆 الأكثر مبيعاً"),
+    BotCommand("bundles", "🎁 الباقات الجاهزة"),
+    BotCommand("offers", "🔥 عروض اليوم"),
+    BotCommand("cart", "🛒 عرض سلة التسوق"),
+    BotCommand("orders", "📦 طلباتي وتتبعها"),
+    BotCommand("help", "❓ المساعدة والأسئلة الشائعة"),
+    BotCommand("clear", "🧹 محادثة جديدة"),
+    BotCommand("resume", "🤖 إعادة تفعيل المساعد الذكي"),
+]
+
+
+async def _register_bot_commands(application: Application) -> None:
+    """Publish the official command menu. Failure is non-fatal (e.g. offline)."""
+    try:
+        await application.bot.set_my_commands(BOT_COMMANDS)
+        logger.info("Registered %s Telegram bot commands.", len(BOT_COMMANDS))
+    except Exception as exc:
+        logger.warning("Failed to register bot commands (non-fatal): %s", exc)
 
 
 def _format_cart_text(cart: dict) -> str:
@@ -281,27 +358,36 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• إضافة المنتجات للسلة وتأكيد طلبك مباشرة.\n\n"
 "🏆 الأكثر مبيعاً هذا الموسم: راوترات TP-Link وكاميرات Dahua ولابتوبات الدراسة.\n"
         "🎁 جرّب الباقات الجاهزة: إنترنت منزلي، كاميرات محلات، تجميعة ألعاب، باقة الطالب.\n\n"
-        "اختر قسمًا من الأزرار، أو اكتب سؤالك مباشرة 👇\n"
+        "👇 استخدم **التبويبات السفلية الثابتة** أسفل الشاشة للتنقل بين الأقسام بنقرة واحدة،\n"
+        "أو اكتب سؤالك مباشرة — أفهم اللهجات العربية والمصطلحات التقنية.\n"
         "مثال: «أريد لابتوب للبرمجة بميزانية 800$» أو «أضف باقة الإنترنت المنزلي»"
     )
-    await update.message.reply_text(welcome, reply_markup=_category_keyboard(), parse_mode="Markdown")
+    await update.message.reply_text(welcome, reply_markup=_tabs_keyboard(), parse_mode="Markdown")
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = (
-        "الأوامر المتاحة:\n"
-        "/start - القائمة الرئيسية والأقسام\n"
-        "/cart - عرض السلة الحالية\n"
-        "/orders - طلباتي وتتبعها (أو /orders ORD-XXXXXX)\n"
+        "❓ **كيف تستخدم المتجر؟**\n\n"
+        "👇 **التبويبات السفلية** (أسفل الشاشة) تنقلك بنقرة واحدة:\n"
+        "💻 لابتوبات | 🌐 شبكات وإنترنت | 📹 كاميرات مراقبة\n"
+        "🧩 تجميعات وقطع | 🎧 إكسسوارات وكابلات | 🛒 سلتي | 📦 طلباتي\n\n"
+        "**الأوامر** (اضغط زر / أسفل المحادثة):\n"
+        "/start - القائمة الرئيسية\n"
         "/best - الأكثر مبيعاً\n"
         "/bundles - الباقات الجاهزة\n"
-        "/offers - عروض وتنبيهات المخزون\n"
-        "/clear - بدء محادثة جديدة ومسح السجل\n"
-        "/resume - إعادة تفعيل المساعد الذكي بعد التحويل البشري\n"
-        "/help - عرض المساعدة\n\n"
-        "مثال سؤال: *أريد راوتر Wi-Fi 6 مع سويتش PoE لكاميرات المراقبة*."
+        "/offers - عروض اليوم\n"
+        "/cart - عرض السلة\n"
+        "/orders - طلباتي وتتبعها (أو /orders ORD-XXXXXX)\n"
+        "/clear - محادثة جديدة\n"
+        "/resume - إعادة تفعيل المساعد الذكي\n\n"
+        "**أسئلة شائعة:**\n"
+        "• الضمان: كل منتج مذكور بجانبه مدة الضمان (6-36 شهرًا) ضد عيوب التصنيع.\n"
+        "• التوصيل: داخل المدينة خلال 24 ساعة، وبين المدن 2-4 أيام عمل.\n"
+        "• الدفع: عند الاستلام داخل المدينة، أو تحويل مسبق لبقية المدن.\n"
+        "• الاستبدال: خلال 7 أيام بحالة المنتج الأصلية.\n\n"
+        "💬 أو اكتب سؤالك بحرية، مثال: *أريد راوتر Wi-Fi 6 مع سويتش PoE لكاميرات المراقبة*."
     )
-    await update.message.reply_text(text, parse_mode="Markdown")
+    await update.message.reply_text(text, reply_markup=_tabs_keyboard(), parse_mode="Markdown")
 
 
 async def cmd_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -320,7 +406,7 @@ async def cmd_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     await update.message.reply_text(
         _format_cart_text(cart),
-        reply_markup=InlineKeyboardMarkup(buttons) if buttons else _category_keyboard(),
+        reply_markup=InlineKeyboardMarkup(buttons) if buttons else _tabs_keyboard(),
         parse_mode="Markdown",
     )
 
@@ -336,7 +422,7 @@ async def cmd_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         else:
             res = store_tools.list_customer_orders(db, customer)
             text = _format_orders_text(res["orders"])
-    await update.message.reply_text(text, parse_mode="Markdown")
+    await update.message.reply_text(text, reply_markup=_tabs_keyboard(), parse_mode="Markdown")
 
 async def cmd_best(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     with SessionLocal() as db:
@@ -347,7 +433,7 @@ async def cmd_best(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def cmd_bundles(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     with SessionLocal() as db:
         res = store_tools.get_bundles(db)
-    await update.message.reply_text(_format_bundles(res["bundles"]), reply_markup=_category_keyboard(), parse_mode="Markdown")
+    await update.message.reply_text(_format_bundles(res["bundles"]), reply_markup=_tabs_keyboard(), parse_mode="Markdown")
 
 
 async def cmd_offers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -544,6 +630,72 @@ async def _send_agent_reply(
         await _notify_admin(context, _format_customer_summary_for_admin(summary))
 
 
+async def _handle_tab_tap(update: Update, context: ContextTypes.DEFAULT_TYPE, customer, tab: str) -> bool:
+    """Handle a persistent bottom-tab tap instantly (no AI call).
+
+    Returns True when the tap was consumed. Tabs keep working even while a
+    human handoff is active for read-only browsing (cart/orders/best/etc.);
+    only the AI chat itself is paused during handoff.
+    """
+    if tab in TAB_CATEGORIES:
+        category = TAB_CATEGORIES[tab]
+        with SessionLocal() as db:
+            products = store_tools.search_products(db, category=category, in_stock_only=True, limit=6)
+        if not products:
+            await update.message.reply_text(
+                "لا توجد منتجات متوفرة في هذا القسم حاليًا. جرّب قسماً آخر من التبويبات السفلية 👇",
+                reply_markup=_tabs_keyboard(),
+            )
+            return True
+        lines = [f"📦 أبرز المنتجات المتوفرة في قسم **{tab}**:"]
+        for p in products:
+            lines.append(f"• **{p['name']}** (`{p['sku']}`)\n  ${p['price_usd']} | المتوفر: {p['stock_qty']}")
+        lines.append("\nاضغط «أضف للسلة» أسفل أي منتج، أو اسألني عن تفاصيله.")
+        await update.message.reply_text(
+            "\n".join(lines),
+            reply_markup=_product_actions_keyboard(products),
+            parse_mode="Markdown",
+        )
+        return True
+
+    if tab == TAB_CART:
+        await cmd_cart(update, context)
+        return True
+    if tab == TAB_ORDERS:
+        await cmd_orders(update, context)
+        return True
+    if tab == TAB_BEST:
+        await cmd_best(update, context)
+        return True
+    if tab == TAB_BUNDLES:
+        await cmd_bundles(update, context)
+        return True
+    if tab == TAB_OFFERS:
+        await cmd_offers(update, context)
+        return True
+    if tab == TAB_HELP:
+        await cmd_help(update, context)
+        return True
+    if tab == TAB_HUMAN:
+        with SessionLocal() as db:
+            esc = store_tools.create_escalation(db, customer, "طلب العميل التحدث مع موظف عبر التبويبات السفلية")
+            summary = store_tools.get_customer_summary(db, customer)
+        await update.message.reply_text(
+            "👨‍💼 تم تحويل محادثتك إلى فريق المبيعات والدعم الفني. سيتواصل معك موظف في أقرب وقت.\n"
+            "(لإعادة تفعيل المساعد الذكي لاحقًا، أرسل /resume)",
+            reply_markup=_tabs_keyboard(),
+        )
+        await _notify_admin(
+            context,
+            f"🚨 طلب تواصل بشري #{esc['escalation_id']}\n"
+            f"العميل: {customer.full_name} (@{customer.username})\n"
+            f"ID: {customer.telegram_user_id}",
+        )
+        await _notify_admin(context, _format_customer_summary_for_admin(summary))
+        return True
+    return False
+
+
 async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.message.text:
         return
@@ -553,10 +705,16 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     with SessionLocal() as db:
         customer = store_tools.get_or_create_customer(db, str(user.id), user.full_name or "", user.username or "")
 
+        # Phase 1: bottom-tab taps are navigation, handled instantly before
+        # the AI agent (and even during human handoff for read-only tabs).
+        if await _handle_tab_tap(update, context, customer, text):
+            return
+
         if customer.handoff_active:
             await update.message.reply_text(
                 "محادثتك محوّلة حاليًا لموظف بشري وسيتم الرد عليك قريبًا.\n"
-                "إذا رغبت في العودة للمساعد الذكي الآن، أرسل /resume."
+                "يمكنك تصفح الأقسام من التبويبات السفلية، أو أرسل /resume للعودة للمساعد الذكي.",
+                reply_markup=_tabs_keyboard(),
             )
             return
 
@@ -569,7 +727,10 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
             reply = agent.handle_message(db, customer, user_text=text)
         except Exception as exc:
             logger.exception("Agent error for user %s: %s", user.id, exc)
-            await update.message.reply_text("عذرًا، واجهت مشكلة تقنية لحظية أثناء معالجة طلبك. حاول مرة أخرى.")
+            await update.message.reply_text(
+                "عذرًا، واجهت مشكلة تقنية لحظية أثناء معالجة طلبك. حاول مرة أخرى، أو تصفح الأقسام من التبويبات السفلية 👇",
+                reply_markup=_tabs_keyboard(),
+            )
             return
 
         await _send_agent_reply(update, context, customer, reply)
@@ -622,6 +783,7 @@ def build_application() -> Application:
     if not settings.telegram_bot_token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured.")
     app = Application.builder().token(settings.telegram_bot_token.strip()).build()
+    app.post_init = _register_bot_commands
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("cart", cmd_cart))
