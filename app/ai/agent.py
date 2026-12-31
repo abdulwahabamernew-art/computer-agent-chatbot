@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass, field
 from google import genai
 from google.genai import types
@@ -6,6 +7,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db.models import ConversationMessage, Customer
 from app.services import store_tools
+
+logger = logging.getLogger(__name__)
 
 
 SYSTEM_INSTRUCTION_TEMPLATE = """
@@ -257,11 +260,30 @@ class StoreAIAgent:
             ],
         )
 
-        response = self.client.models.generate_content(
-            model=settings.gemini_model,
-            contents=contents,
-            config=config,
-        )
+        # One automatic retry: transient Gemini/Render network blips must not
+        # surface to the customer as a hard failure. Errors are logged with
+        # type + short message only (never keys or message contents).
+        response = None
+        last_exc: Exception | None = None
+        for attempt in (1, 2):
+            try:
+                response = self.client.models.generate_content(
+                    model=settings.gemini_model,
+                    contents=contents,
+                    config=config,
+                )
+                break
+            except Exception as exc:  # noqa: BLE001 - re-raised after retry below
+                last_exc = exc
+                logger.warning(
+                    "Gemini generate_content failed (attempt %s, model=%s): %s: %s",
+                    attempt,
+                    settings.gemini_model,
+                    type(exc).__name__,
+                    str(exc)[:300],
+                )
+        if response is None:
+            raise RuntimeError(f"Gemini unavailable after retry: {type(last_exc).__name__}: {last_exc}") from last_exc
 
         reply_text = (response.text or "").strip()
         if not reply_text:
