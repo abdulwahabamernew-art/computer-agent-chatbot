@@ -25,8 +25,13 @@ class Settings(BaseSettings):
     @property
     def normalized_database_url(self) -> str:
         url = self.database_url.strip()
+        # Neon / Render may provide postgres:// or postgresql:// URLs.
+        # SQLAlchemy's default PostgreSQL dialect is psycopg2, so force the
+        # psycopg (v3) dialect explicitly: postgresql+psycopg://
         if url.startswith("postgres://"):
-            return url.replace("postgres://", "postgresql://", 1)
+            return "postgresql+psycopg://" + url.removeprefix("postgres://")
+        if url.startswith("postgresql://"):
+            return "postgresql+psycopg://" + url.removeprefix("postgresql://")
         return url
 
 
