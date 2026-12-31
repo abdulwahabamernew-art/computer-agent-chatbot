@@ -5,6 +5,7 @@ from telegram import (
     InlineKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
     Update,
 )
 from telegram.constants import ChatAction
@@ -44,6 +45,8 @@ TAB_BUNDLES = "🎁 الباقات والعروض"
 TAB_OFFERS = "🔥 عروض اليوم"
 TAB_HELP = "❓ مساعدة وأسئلة شائعة"
 TAB_HUMAN = "👨‍💼 تحدث مع موظف"
+TAB_HIDE = "🔽 إخفاء التبويبات"
+TAB_BACK = "🔙 رجوع للقائمة"
 
 # Tab label -> catalog search mapping (category/subcategory keywords, same
 # mechanism as the inline category buttons: category ilike on either field).
@@ -66,9 +69,10 @@ def _tabs_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(TAB_ORDERS), KeyboardButton(TAB_BEST)],
             [KeyboardButton(TAB_BUNDLES), KeyboardButton(TAB_OFFERS)],
             [KeyboardButton(TAB_HELP), KeyboardButton(TAB_HUMAN)],
+            [KeyboardButton(TAB_BACK), KeyboardButton(TAB_HIDE)],
         ],
         resize_keyboard=True,
-        is_persistent=True,
+        is_persistent=False,
     )
 
 
@@ -84,6 +88,7 @@ BOT_COMMANDS = [
     BotCommand("help", "❓ المساعدة والأسئلة الشائعة"),
     BotCommand("clear", "🧹 محادثة جديدة"),
     BotCommand("resume", "🤖 إعادة تفعيل المساعد الذكي"),
+    BotCommand("tabs", "⌨️ إظهار التبويبات السفلية"),
 ]
 
 
@@ -644,6 +649,13 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await query.message.reply_text(f"⚠️ {t.get('error', 'لم يتم العثور على الطلب.')}", reply_markup=_menu_keyboard())
             return
 
+        if data == "action:show_tabs":
+            await query.message.reply_text(
+                "⌨️ تم إظهار التبويبات السفلية. يمكنك إخفاؤها في أي وقت بالضغط على «🔽 إخفاء التبويبات».",
+                reply_markup=_tabs_keyboard(),
+            )
+            return
+
         if data == "action:checkout_hint":
             # Phase 2 + returning-customer quick checkout: offer one-tap order when phone & city exist.
             btns = []
@@ -941,6 +953,26 @@ async def _handle_tab_tap(update: Update, context: ContextTypes.DEFAULT_TYPE, cu
     human handoff is active for read-only browsing (cart/orders/best/etc.);
     only the AI chat itself is paused during handoff.
     """
+    if tab == TAB_BACK:
+        await update.message.reply_text(
+            "🏠 القائمة الرئيسية — اختر القسم أو الخدمة التي تريدها:",
+            reply_markup=_category_keyboard(),
+        )
+        return True
+
+    if tab == TAB_HIDE:
+        await update.message.reply_text(
+            "تم إخفاء التبويبات السفلية.\nلإظهارها مجدداً اضغط الزر أدناه أو أرسل /tabs.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        await update.message.reply_text(
+            "خيار سريع:",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("🔼 إظهار التبويبات", callback_data="action:show_tabs")]
+            ]),
+        )
+        return True
+
     if tab in TAB_CATEGORIES:
         category = TAB_CATEGORIES[tab]
         with SessionLocal() as db:
@@ -1083,6 +1115,13 @@ async def handle_voice_message(update: Update, context: ContextTypes.DEFAULT_TYP
         await _send_agent_reply(update, context, customer, reply)
 
 
+async def cmd_tabs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(
+        "⌨️ تم إظهار التبويبات السفلية. يمكنك إخفاؤها في أي وقت بالضغط على «🔽 إخفاء التبويبات».",
+        reply_markup=_tabs_keyboard(),
+    )
+
+
 def build_application() -> Application:
     if not settings.telegram_bot_token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured.")
@@ -1097,6 +1136,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("offers", cmd_offers))
     app.add_handler(CommandHandler("clear", cmd_clear))
     app.add_handler(CommandHandler("resume", cmd_resume))
+    app.add_handler(CommandHandler("tabs", cmd_tabs))
     app.add_handler(CallbackQueryHandler(handle_callback))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice_message))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_message))
