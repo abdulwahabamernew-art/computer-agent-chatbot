@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import logging
 from contextlib import asynccontextmanager
 
@@ -17,6 +18,8 @@ logging.getLogger("httpx2").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 tg_app = None
+_seen_update_ids: OrderedDict[int, None] = OrderedDict()
+_MAX_SEEN_UPDATES = 2000
 
 
 @asynccontextmanager
@@ -36,7 +39,7 @@ async def lifespan(app: FastAPI):
             await tg_app.bot.set_webhook(
                 url=webhook_url,
                 secret_token=settings.webhook_secret or None,
-                drop_pending_updates=True,
+                drop_pending_updates=False,
             )
             logger.info("Telegram webhook registered at %s", webhook_url)
     else:
@@ -75,6 +78,14 @@ async def telegram_webhook(
         raise HTTPException(status_code=503, detail="Telegram bot is not configured")
 
     payload = await request.json()
+    update_id = payload.get("update_id")
+    if isinstance(update_id, int):
+        if update_id in _seen_update_ids:
+            logger.info("Ignoring duplicate Telegram update_id=%s", update_id)
+            return {"ok": True, "duplicate": True}
+        _seen_update_ids[update_id] = None
+        if len(_seen_update_ids) > _MAX_SEEN_UPDATES:
+            _seen_update_ids.popitem(last=False)
     update = Update.de_json(payload, tg_app.bot)
     # Process asynchronously so Telegram gets 200 OK immediately (avoids retries on Render cold starts)
     background_tasks.add_task(tg_app.process_update, update)

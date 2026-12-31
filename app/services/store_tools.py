@@ -363,6 +363,7 @@ def create_order_from_cart(
 
     db.add(OrderTrackingEvent(order_id=order.id, status="new", note="تم استلام طلبك بنجاح"))
 
+    low_stock_alerts = []
     for r in rows:
         db.add(OrderItem(
             order_id=order.id,
@@ -372,6 +373,12 @@ def create_order_from_cart(
             qty=r.qty,
         ))
         r.product.stock_qty -= r.qty
+        if r.product.stock_qty <= 3:
+            low_stock_alerts.append({
+                "sku": r.product.sku,
+                "name": r.product.name,
+                "stock_qty": r.product.stock_qty,
+            })
 
     db.query(CartItem).filter(CartItem.customer_id == customer.id).delete()
 
@@ -399,6 +406,7 @@ def create_order_from_cart(
             }
             for it in order.items
         ],
+        "low_stock_alerts": low_stock_alerts,
     }
 
 

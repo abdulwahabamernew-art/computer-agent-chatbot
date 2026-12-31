@@ -838,6 +838,20 @@ async def _send_agent_reply(
             f"المنتجات:\n{items_txt}",
             reply_markup=admin_kb,
         )
+        low_alerts = o.get("low_stock_alerts") or []
+        if low_alerts:
+            alert_lines = [
+                (
+                    f"  🔴 نفد تماماً: {a['name']} ({a['sku']})"
+                    if a["stock_qty"] <= 0
+                    else f"  🟠 منخفض ({a['stock_qty']} متبقي): {a['name']} ({a['sku']})"
+                )
+                for a in low_alerts
+            ]
+            await _notify_admin(
+                context,
+                "⚠️ تنبيه مخزون بعد الطلب " + o["order_code"] + ":\n" + "\n".join(alert_lines),
+            )
 
     if reply.escalated:
         e = reply.escalated
