@@ -56,6 +56,47 @@ def _format_tracking_text(t: dict) -> str:
     lines.append(f"\n💰 **الإجمالي:** ${t['total_usd']}")
     return "\n".join(lines)
 
+def _format_product_line(p: dict, rank: int | None = None) -> str:
+    medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank or 0, "•")
+    stock = f"المتوفر: {p['stock_qty']}" if p.get("stock_qty") is not None else ""
+    return f"{medal} **{p['name']}** (`{p['sku']}`)\n   💲 ${p['price_usd']}" + (f" | {stock}" if stock else "")
+
+
+def _format_best_sellers(products: list[dict]) -> str:
+    lines = ["🏆 **الأكثر مبيعاً في متجرنا:**", ""]
+    for i, p in enumerate(products, 1):
+        lines.append(_format_product_line(p, i))
+    lines.append("\nاضغط «أضف للسلة» أسفل أي منتج، أو اسألني عن تفاصيله.")
+    return "\n".join(lines)
+
+
+def _format_bundles(bundles: list[dict]) -> str:
+    lines = ["🎁 **باقات جاهزة بتوفير الوقت والجهد:**", ""]
+    for b in bundles:
+        lines.append(f"🧩 **{b['name']}** — ${b['total_usd']}")
+        lines.append(f"   {b['note']}")
+        for it in b["items"]:
+            lines.append(f"   • {it['name']} (${it['price_usd']})")
+        if not b["complete"]:
+            lines.append("   ⚠️ بعض القطع غير متوفرة حالياً — اسألني عن البديل.")
+        lines.append("")
+    lines.append("لإضافة باقة كاملة للسلة، أرسل لي: «أضف باقة <اسمها>»")
+    return "\n".join(lines)
+
+
+def _format_offers(data: dict) -> str:
+    lines = ["🔥 **عروض وتنبيهات المخزون:**", ""]
+    if data.get("low_stock"):
+        lines.append("⏳ **قطع قاربت على النفاد — احجز قطعتك الآن:**")
+        for p in data["low_stock"]:
+            lines.append(f"• **{p['name']}** (`{p['sku']}`) — ${p['price_usd']} | باقي {p['stock_qty']} فقط")
+        lines.append("")
+    if data.get("best_sellers"):
+        lines.append("⭐ **الأكثر طلباً هذا الموسم:**")
+        for p in data["best_sellers"]:
+            lines.append(f"• {p['name']} — ${p['price_usd']}")
+    return "\n".join(lines)
+
 def _category_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
@@ -69,6 +110,14 @@ def _category_keyboard() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("🎧 إكسسوارات", callback_data="cat:Accessories"),
             InlineKeyboardButton("🛒 عرض السلة", callback_data="action:cart"),
+        ],
+        [
+InlineKeyboardButton("🏆 الأكثر مبيعاً", callback_data="action:best"),
+            InlineKeyboardButton("🎁 الباقات والعروض", callback_data="action:bundles"),
+        ],
+        [
+            InlineKeyboardButton("🔥 عروض اليوم", callback_data="action:offers"),
+            InlineKeyboardButton("📦 طلباتي", callback_data="action:orders"),
         ],
         [
             InlineKeyboardButton("👨‍💼 تواصل مع موظف", callback_data="action:human"),
@@ -120,7 +169,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• ترشيح جهاز أو باقة حسب **استخدامك وميزانيتك**.\n"
         "• **فحص التوافق** بين القطع (CPU / Motherboard / RAM / PSU / PoE).\n"
         "• إضافة المنتجات للسلة وتأكيد طلبك مباشرة.\n\n"
-        "اختر قسمًا أو اكتب سؤالك مباشرة 👇"
+"🏆 الأكثر مبيعاً هذا الموسم: راوترات TP-Link وكاميرات Dahua ولابتوبات الدراسة.\n"
+        "🎁 جرّب الباقات الجاهزة: إنترنت منزلي، كاميرات محلات، تجميعة ألعاب، باقة الطالب.\n\n"
+        "اختر قسمًا من الأزرار، أو اكتب سؤالك مباشرة 👇\n"
+        "مثال: «أريد لابتوب للبرمجة بميزانية 800$» أو «أضف باقة الإنترنت المنزلي»"
     )
     await update.message.reply_text(welcome, reply_markup=_category_keyboard(), parse_mode="Markdown")
 
@@ -131,6 +183,9 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/start - القائمة الرئيسية والأقسام\n"
         "/cart - عرض السلة الحالية\n"
         "/orders - طلباتي وتتبعها (أو /orders ORD-XXXXXX)\n"
+        "/best - الأكثر مبيعاً\n"
+        "/bundles - الباقات الجاهزة\n"
+        "/offers - عروض وتنبيهات المخزون\n"
         "/clear - بدء محادثة جديدة ومسح السجل\n"
         "/resume - إعادة تفعيل المساعد الذكي بعد التحويل البشري\n"
         "/help - عرض المساعدة\n\n"
@@ -172,6 +227,24 @@ async def cmd_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             res = store_tools.list_customer_orders(db, customer)
             text = _format_orders_text(res["orders"])
     await update.message.reply_text(text, parse_mode="Markdown")
+
+async def cmd_best(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    with SessionLocal() as db:
+        res = store_tools.get_best_sellers(db)
+    await update.message.reply_text(_format_best_sellers(res["products"]), reply_markup=_product_actions_keyboard(res["products"]), parse_mode="Markdown")
+
+
+async def cmd_bundles(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    with SessionLocal() as db:
+        res = store_tools.get_bundles(db)
+    await update.message.reply_text(_format_bundles(res["bundles"]), reply_markup=_category_keyboard(), parse_mode="Markdown")
+
+
+async def cmd_offers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    with SessionLocal() as db:
+        res = store_tools.get_offers(db)
+    kb_products = (res.get("low_stock") or [])[:3]
+    await update.message.reply_text(_format_offers(res), reply_markup=_product_actions_keyboard(kb_products), parse_mode="Markdown")
 
 async def cmd_clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
@@ -243,6 +316,23 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         elif data == "action:clear_cart":
             store_tools.clear_cart(db, customer)
             await query.message.reply_text("🗑 تم تفريغ السلة بنجاح.")
+
+        elif data == "action:best":
+            res = store_tools.get_best_sellers(db)
+            await query.message.reply_text(_format_best_sellers(res["products"]), reply_markup=_product_actions_keyboard(res["products"]), parse_mode="Markdown")
+
+        elif data == "action:bundles":
+            res = store_tools.get_bundles(db)
+            await query.message.reply_text(_format_bundles(res["bundles"]), reply_markup=_category_keyboard(), parse_mode="Markdown")
+
+        elif data == "action:offers":
+            res = store_tools.get_offers(db)
+            kb_products = (res.get("low_stock") or [])[:3]
+            await query.message.reply_text(_format_offers(res), reply_markup=_product_actions_keyboard(kb_products), parse_mode="Markdown")
+
+        elif data == "action:orders":
+            res = store_tools.list_customer_orders(db, customer)
+            await query.message.reply_text(_format_orders_text(res["orders"]), parse_mode="Markdown")
 
         elif data == "action:human":
             esc = store_tools.create_escalation(db, customer, "طلب العميل التحدث مع موظف عبر الزر")
@@ -396,6 +486,9 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("cart", cmd_cart))
     app.add_handler(CommandHandler("orders", cmd_orders))
+    app.add_handler(CommandHandler("best", cmd_best))
+    app.add_handler(CommandHandler("bundles", cmd_bundles))
+    app.add_handler(CommandHandler("offers", cmd_offers))
     app.add_handler(CommandHandler("clear", cmd_clear))
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CallbackQueryHandler(handle_callback))

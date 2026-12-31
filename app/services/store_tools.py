@@ -32,6 +32,77 @@ def serialize_product(p: Product) -> dict:
     }
 
 
+# ---------- Catalog discovery: best sellers, bundles, offers ----------
+
+BEST_SELLER_SKUS = [
+    "NET-TPL-WR840N", "NET-TPL-MR400", "ACC-LOG-M185", "ACC-UPS-650VA",
+    "NET-TPL-WA801ND", "LAP-ASU-VIVOBOOK15", "CAM-DAHUA-KIT4", "LAP-MSI-CYBORG15",
+    "SSD-SAM-970-1TB", "NET-TPL-AX73",
+]
+
+BUNDLES = {
+    "home_network": {
+        "name": "باقة الإنترنت المنزلي",
+        "skus": ["NET-TPL-MR400", "ACC-UPS-650VA", "NET-CAB-CAT6-305"],
+        "note": "راوتر 4G + بطارية احتياطية + كيبل شبكة — إنترنت مستقر حتى مع انقطاع الكهرباء",
+    },
+    "cctv_shop": {
+        "name": "باقة كاميرات المحلات",
+        "skus": ["CAM-DAHUA-KIT4", "NET-TPL-SG1016PE"],
+        "note": "منظومة كاميرات كاملة + سويتش PoE — مراقبة شاملة لمحلك",
+    },
+    "gaming_pc": {
+        "name": "باقة تجميعة الألعاب",
+        "skus": ["CPU-AMD-7600", "MB-MSI-B650M", "RAM-KIN-32D5", "GPU-MSI-4060", "SSD-SAM-970-1TB", "PSU-COR-650"],
+        "note": "تجميعة متوازنة لألعاب 1080p/1440p مع فحص توافق كامل",
+    },
+    "student_laptop": {
+        "name": "باقة الطالب الذكية",
+        "skus": ["LAP-ASU-VIVOBOOK15", "ACC-LOG-M185", "ACC-BAG-156"],
+        "note": "لابتوب دراسة + ماوس لاسلكي + حقيبة ظهر — جاهز للجامعة",
+    },
+}
+
+
+def get_best_sellers(db: Session, limit: int = 8) -> dict:
+    products = []
+    for sku in BEST_SELLER_SKUS[:limit]:
+        p = db.query(Product).filter(Product.sku == sku, Product.is_active.is_(True)).first()
+        if p:
+            products.append(serialize_product(p))
+    return {"ok": True, "products": products}
+
+
+def get_bundles(db: Session) -> dict:
+    bundles = []
+    for key, b in BUNDLES.items():
+        items, total, complete = [], 0.0, True
+        for sku in b["skus"]:
+            p = db.query(Product).filter(Product.sku == sku, Product.is_active.is_(True)).first()
+            if p:
+                items.append(serialize_product(p))
+                total += p.price_usd
+            else:
+                complete = False
+        bundles.append({"key": key, "name": b["name"], "note": b["note"], "items": items, "total_usd": round(total, 2), "complete": complete})
+    return {"ok": True, "bundles": bundles}
+
+
+def get_offers(db: Session) -> dict:
+    """Low-stock highlights (urgency) + best sellers — no invented discounts."""
+    low = (
+        db.query(Product)
+        .filter(Product.is_active.is_(True), Product.stock_qty.between(1, 3))
+        .order_by(Product.stock_qty.asc(), Product.price_usd.desc())
+        .limit(6)
+        .all()
+    )
+    return {
+        "ok": True,
+        "low_stock": [serialize_product(p) for p in low],
+        "best_sellers": get_best_sellers(db, limit=5)["products"],
+    }
+
 def get_or_create_customer(
     db: Session,
     telegram_user_id: str,
