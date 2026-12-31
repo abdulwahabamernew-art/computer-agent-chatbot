@@ -96,6 +96,152 @@ async def _register_bot_commands(application: Application) -> None:
         logger.warning("Failed to register bot commands (non-fatal): %s", exc)
 
 
+# ---------- Phase 2: contextual suggestions + back-to-menu button ----------
+# After every bot reply we attach smart suggestion buttons (inline) built
+# from the products shown, the cart state, and the conversation context.
+# Tapping one sends a follow-up prompt (as if the customer typed it), so the
+# funnel continues with one tap: cheapest / strongest / alternative /
+# complementary piece / checkout. Every message also gets a
+# "back to main menu" inline button (action:menu) that re-opens the tabs.
+
+MENU_BUTTON = InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="action:menu")
+SUGGEST_PREFIX = "💡 اقتراح: "
+
+
+def _menu_keyboard() -> InlineKeyboardMarkup:
+    """Single back-to-main-menu inline button."""
+    return InlineKeyboardMarkup([[MENU_BUTTON]])
+
+
+def _append_menu_row(kb: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup:
+    """Return a keyboard that always ends with the main-menu button."""
+    rows = [list(row) for row in (kb.inline_keyboard if kb else [])]
+    rows.append([MENU_BUTTON])
+    return InlineKeyboardMarkup(rows)
+
+
+def _suggest_keyboard(
+    customer,
+    suggested_skus: list[dict],
+    created_order: dict | None = None,
+) -> InlineKeyboardMarkup:
+    """Build post-reply suggestions: product actions + smart follow-ups + menu.
+
+    Rules (all data-driven, no invented products/prices):
+    - Product suggestions keep their add-to-cart buttons (first product).
+    - With >=2 products: cheapest and strongest (max price) follow-ups.
+    - With 1 product: cheaper alternative + complementary piece (from the
+      category's cross-sell map, verified in stock).
+    - Non-empty cart: checkout suggestion. Created order: track suggestion.
+    - Always ends with the main-menu button.
+    """
+    rows: list[list[InlineKeyboardButton]] = []
+
+    def _suggest_row(label: str, code: str) -> None:
+        # Telegram callback_data is limited to 64 BYTES, so the button only
+        # carries a short code (kind[:sku]); the full Arabic prompt that is
+        # sent to the agent is rebuilt in handle_callback.
+        rows.append([
+            InlineKeyboardButton(
+                f"{SUGGEST_PREFIX}{label}",
+                callback_data=f"sug:{code}",
+            )
+        ])
+
+    products = [p for p in (suggested_skus or []) if p.get("sku")]
+    if products:
+        first = products[0]
+        rows.append([
+            InlineKeyboardButton(
+                f"➕ أضف للسلة: {first['name'][:24]} (${first['price_usd']})",
+                callback_data=f"add:{first['sku']}",
+            )
+        ])
+        if len(products) >= 2:
+            cheapest = min(products, key=lambda p: p["price_usd"])
+            strongest = max(products, key=lambda p: p["price_usd"])
+            _suggest_row(
+                f"الأرخص: {cheapest['name'][:24]} (${cheapest['price_usd']})",
+                f"cheap:{cheapest['sku']}",
+            )
+            if strongest["sku"] != cheapest["sku"]:
+                _suggest_row(
+                    f"الأقوى: {strongest['name'][:24]} (${strongest['price_usd']})",
+                    f"strong:{strongest['sku']}",
+                )
+            _suggest_row("قارن بينها", "compare")
+        else:
+            p0 = products[0]
+            _suggest_row(
+                "بديل أرخص",
+                f"cheaper:{p0['sku']}",
+            )
+            comp = _complementary_suggestion(customer, p0)
+            if comp:
+                rows.append([
+                    InlineKeyboardButton(
+                        f"{SUGGEST_PREFIX}أضف قطعة مكمّلة: {comp['name'][:24]} (${comp['price_usd']})",
+                        callback_data=f"add:{comp['sku']}",
+                    )
+                ])
+
+    if created_order:
+        code = created_order.get("order_code", "")
+        rows.append([
+            InlineKeyboardButton("📦 تتبع طلبي الآن", callback_data=f"track:{code}"),
+            InlineKeyboardButton("🛒 متابعة التسوق", callback_data="action:best"),
+        ])
+    else:
+        with SessionLocal() as db:
+            cart = store_tools.view_cart(db, customer)
+        if cart.get("items"):
+            rows.append([
+                InlineKeyboardButton(
+                    f"🛒 إتمام الطلب (${cart['total_usd']})",
+                    callback_data="action:checkout_hint",
+                ),
+                InlineKeyboardButton("🛒 عرض السلة", callback_data="action:cart"),
+            ])
+
+    rows.append([
+        InlineKeyboardButton("🏆 الأكثر مبيعاً", callback_data="action:best"),
+        InlineKeyboardButton("🎁 الباقات", callback_data="action:bundles"),
+    ])
+    rows.append([MENU_BUTTON])
+    return InlineKeyboardMarkup(rows)
+
+
+# Cross-sell map by product category keyword -> complementary product keywords.
+_CROSS_SELL = [
+    (("laptop", "thinkpad", "vivobook", "latitude", "elitebook", "probook", "aspire", "ideapad", "legion", "tuf", "cyborg", "loq"), ["ACC-LOG-M185", "ACC-BAG-156", "ACC-UPS-650VA"]),
+    (("router", "mr400", "mr100", "mr600", "mr6400", "wr840n", "ax12", "ax73", "kt", "giga"), ["ACC-UPS-650VA", "NET-CAB-CAT6-Q", "NET-ACC-PATCH5M"]),
+    (("camera", "dahua", "hikvision", "unv", "cctv"), ["NET-TPL-SG108PE", "NET-CAB-CAT6-Q", "CAM-DAH-XVR8CH"]),
+    (("monitor", "شاشة"), ["ACC-LOG-M185", "ACC-ANK-HUB7"]),
+    (("gpu", "rtx"), ["PSU-COR-650", "SSD-SAM-970-1TB"]),
+]
+
+
+def _complementary_suggestion(customer, product: dict) -> dict | None:
+    """First in-stock complementary product for a single suggested product."""
+    text = f"{product.get('name', '')} {product.get('sku', '')}".lower()
+    wanted: list[str] = []
+    for keywords, skus in _CROSS_SELL:
+        if any(k in text for k in keywords):
+            wanted = skus
+            break
+    if not wanted:
+        return None
+    with SessionLocal() as db:
+        cart_skus = {i["sku"] for i in store_tools.view_cart(db, customer)["items"]}
+        for sku in wanted:
+            if sku == product.get("sku") or sku in cart_skus:
+                continue
+            p = store_tools.get_product_by_sku(db, sku)
+            if p and p.get("in_stock"):
+                return p
+    return None
+
+
 def _format_cart_text(cart: dict) -> str:
     if not cart["items"]:
         return "🛒 سلتك فارغة حاليًا.\nيمكنك تصفح المنتجات أو سؤال البوت عمّا تحتاجه."
@@ -406,7 +552,7 @@ async def cmd_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     await update.message.reply_text(
         _format_cart_text(cart),
-        reply_markup=InlineKeyboardMarkup(buttons) if buttons else _tabs_keyboard(),
+        reply_markup=_append_menu_row(InlineKeyboardMarkup(buttons)) if buttons else _tabs_keyboard(),
         parse_mode="Markdown",
     )
 
@@ -422,25 +568,25 @@ async def cmd_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         else:
             res = store_tools.list_customer_orders(db, customer)
             text = _format_orders_text(res["orders"])
-    await update.message.reply_text(text, reply_markup=_tabs_keyboard(), parse_mode="Markdown")
+    await update.message.reply_text(text, reply_markup=_menu_keyboard(), parse_mode="Markdown")
 
 async def cmd_best(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     with SessionLocal() as db:
         res = store_tools.get_best_sellers(db)
-    await update.message.reply_text(_format_best_sellers(res["products"]), reply_markup=_product_actions_keyboard(res["products"]), parse_mode="Markdown")
+    await update.message.reply_text(_format_best_sellers(res["products"]), reply_markup=_append_menu_row(_product_actions_keyboard(res["products"])), parse_mode="Markdown")
 
 
 async def cmd_bundles(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     with SessionLocal() as db:
         res = store_tools.get_bundles(db)
-    await update.message.reply_text(_format_bundles(res["bundles"]), reply_markup=_tabs_keyboard(), parse_mode="Markdown")
+    await update.message.reply_text(_format_bundles(res["bundles"]), reply_markup=_menu_keyboard(), parse_mode="Markdown")
 
 
 async def cmd_offers(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     with SessionLocal() as db:
         res = store_tools.get_offers(db)
     kb_products = (res.get("low_stock") or [])[:3]
-    await update.message.reply_text(_format_offers(res), reply_markup=_product_actions_keyboard(kb_products), parse_mode="Markdown")
+    await update.message.reply_text(_format_offers(res), reply_markup=_append_menu_row(_product_actions_keyboard(kb_products)), parse_mode="Markdown")
 
 async def cmd_clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
@@ -449,7 +595,7 @@ async def cmd_clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         clear_conversation_history(db, customer)
         customer.handoff_active = False
         db.commit()
-    await update.message.reply_text("✅ تم مسح سجل المحادثة. يمكنك بدء سؤال جديد الآن!")
+    await update.message.reply_text("✅ تم مسح سجل المحادثة. يمكنك بدء سؤال جديد الآن!", reply_markup=_menu_keyboard())
 
 
 async def cmd_resume(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -458,7 +604,7 @@ async def cmd_resume(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         customer = store_tools.get_or_create_customer(db, str(user.id), user.full_name or "", user.username or "")
         customer.handoff_active = False
         db.commit()
-    await update.message.reply_text("✅ تم إعادة تفعيل المساعد الذكي. كيف أساعدك؟")
+    await update.message.reply_text("✅ تم إعادة تفعيل المساعد الذكي. كيف أساعدك؟", reply_markup=_menu_keyboard())
 
 
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -470,18 +616,90 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     with SessionLocal() as db:
         customer = store_tools.get_or_create_customer(db, str(user.id), user.full_name or "", user.username or "")
 
+        if data == "action:menu":
+            # Phase 2: back-to-main-menu button present on (almost) every reply.
+            await query.message.reply_text(
+                "🏠 **القائمة الرئيسية**\nاختر قسماً من الأزرار التالية أو من التبويبات السفلية 👇",
+                reply_markup=_append_menu_row(_category_keyboard()),
+                parse_mode="Markdown",
+            )
+            return
+
+        if data.startswith("track:"):
+            # Phase 2: "track my order now" button right after checkout.
+            order_code = data.split(":", 1)[1]
+            t = store_tools.get_order_tracking(db, order_code, customer=customer)
+            if t.get("ok"):
+                await query.message.reply_text(_format_tracking_text(t), reply_markup=_menu_keyboard(), parse_mode="Markdown")
+            else:
+                await query.message.reply_text(f"⚠️ {t.get('error', 'لم يتم العثور على الطلب.')}", reply_markup=_menu_keyboard())
+            return
+
+        if data == "action:checkout_hint":
+            # Phase 2: checkout guidance from the contextual suggestion bar.
+            await query.message.reply_text(
+                "🛒 لإتمام الطلب أرسل لي رسالة واحدة تتضمن:\n"
+                "**الاسم الكامل، رقم الهاتف، والمدينة**\n"
+                "مثال: أحمد محمد، 770123456، صنعاء\n\n"
+                "أو اضغط «عرض السلة» لمراجعة محتوياتها أولاً.",
+                reply_markup=_append_menu_row(InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🛒 عرض السلة", callback_data="action:cart")]
+                ])),
+                parse_mode="Markdown",
+            )
+            return
+
+        if data.startswith("sug:"):
+            # Phase 2: contextual suggestion tap -> runs the agent with a
+            # follow-up prompt built here (buttons carry only short codes
+            # because Telegram limits callback_data to 64 bytes).
+            code = data.split(":", 1)[1]
+            kind, _, sku = code.partition(":")
+            product = store_tools.get_product_by_sku(db, sku) if sku else None
+            name_part = f"{product['name']} ({product['sku']})" if product else sku
+            if kind == "cheap":
+                prompt = f"أريد أرخص خيار من المنتجات التي اقترحتها عليّ: {name_part}"
+            elif kind == "strong":
+                prompt = f"أريد أقوى خيار من المنتجات التي اقترحتها عليّ: {name_part}"
+            elif kind == "cheaper":
+                prompt = f"اعرض لي بديلاً أرخص من {name_part}، ثم رشّح لي الأفضل لميزانيتي"
+            else:  # compare
+                prompt = "قارن بين المنتجات التي اقترحتها عليّ في الرد السابق ووضّح الفروقات بينها"
+            if customer.handoff_active:
+                await query.message.reply_text(
+                    "محادثتك محوّلة حاليًا لموظف بشري وسيتم الرد عليك قريبًا.\n"
+                    "أرسل /resume للعودة للمساعد الذكي.",
+                    reply_markup=_menu_keyboard(),
+                )
+                return
+            try:
+                await context.bot.send_chat_action(chat_id=query.message.chat.id, action=ChatAction.TYPING)
+            except Exception:
+                pass  # Typing indicator is cosmetic; never fatal
+            try:
+                reply = agent.handle_message(db, customer, user_text=prompt)
+            except Exception as exc:
+                logger.exception("Suggestion agent error for user %s: %s", user.id, exc)
+                await query.message.reply_text(
+                    "عذرًا، واجهت مشكلة تقنية لحظية. حاول مرة أخرى أو تصفح التبويبات السفلية 👇",
+                    reply_markup=_menu_keyboard(),
+                )
+                return
+            await _send_agent_reply(update, context, customer, reply, target_message=query.message)
+            return
+
         if data.startswith("cat:"):
             category = data.split(":", 1)[1]
             products = store_tools.search_products(db, category=category, in_stock_only=True, limit=6)
             if not products:
-                await query.message.reply_text("لا توجد منتجات متوفرة في هذا القسم حاليًا.")
+                await query.message.reply_text("لا توجد منتجات متوفرة في هذا القسم حاليًا.", reply_markup=_menu_keyboard())
                 return
             lines = [f"📦 أبرز المنتجات المتوفرة في قسم **{category}**:"]
             for p in products:
                 lines.append(f"• **{p['name']}** (`{p['sku']}`)\n  ${p['price_usd']} | المتوفر: {p['stock_qty']}")
             await query.message.reply_text(
                 "\n".join(lines),
-                reply_markup=_product_actions_keyboard(products),
+                reply_markup=_append_menu_row(_product_actions_keyboard(products)),
                 parse_mode="Markdown",
             )
 
@@ -492,50 +710,54 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 await query.message.reply_text(
                     f"✅ تمت إضافة `{sku}` إلى السلة.\n"
                     f"الإجمالي الحالي: **${res['cart']['total_usd']}** ({res['cart']['item_count']} قطعة)",
-                    reply_markup=InlineKeyboardMarkup([
-                        [InlineKeyboardButton("🛒 عرض السلة وإتمام الطلب", callback_data="action:cart")]
-                    ]),
+                    reply_markup=_append_menu_row(InlineKeyboardMarkup([
+                        [
+                            InlineKeyboardButton("🛒 عرض السلة", callback_data="action:cart"),
+                            InlineKeyboardButton("🛒 إتمام الطلب", callback_data="action:checkout_hint"),
+                        ]
+                    ])),
                     parse_mode="Markdown",
                 )
             else:
-                await query.message.reply_text(f"⚠️ {res.get('error')}")
+                await query.message.reply_text(f"⚠️ {res.get('error')}", reply_markup=_menu_keyboard())
 
         elif data.startswith("rm:"):
             sku = data.split(":", 1)[1]
             res = store_tools.remove_from_cart(db, customer, sku)
-            await query.message.reply_text(_format_cart_text(res["cart"]), parse_mode="Markdown")
+            await query.message.reply_text(_format_cart_text(res["cart"]), reply_markup=_menu_keyboard(), parse_mode="Markdown")
 
         elif data == "action:cart":
             cart = store_tools.view_cart(db, customer)
-            await query.message.reply_text(_format_cart_text(cart), parse_mode="Markdown")
+            await query.message.reply_text(_format_cart_text(cart), reply_markup=_menu_keyboard(), parse_mode="Markdown")
 
         elif data == "action:clear_cart":
             store_tools.clear_cart(db, customer)
-            await query.message.reply_text("🗑 تم تفريغ السلة بنجاح.")
+            await query.message.reply_text("🗑 تم تفريغ السلة بنجاح.", reply_markup=_menu_keyboard())
 
         elif data == "action:best":
             res = store_tools.get_best_sellers(db)
-            await query.message.reply_text(_format_best_sellers(res["products"]), reply_markup=_product_actions_keyboard(res["products"]), parse_mode="Markdown")
+            await query.message.reply_text(_format_best_sellers(res["products"]), reply_markup=_append_menu_row(_product_actions_keyboard(res["products"])), parse_mode="Markdown")
 
         elif data == "action:bundles":
             res = store_tools.get_bundles(db)
-            await query.message.reply_text(_format_bundles(res["bundles"]), reply_markup=_category_keyboard(), parse_mode="Markdown")
+            await query.message.reply_text(_format_bundles(res["bundles"]), reply_markup=_append_menu_row(_category_keyboard()), parse_mode="Markdown")
 
         elif data == "action:offers":
             res = store_tools.get_offers(db)
             kb_products = (res.get("low_stock") or [])[:3]
-            await query.message.reply_text(_format_offers(res), reply_markup=_product_actions_keyboard(kb_products), parse_mode="Markdown")
+            await query.message.reply_text(_format_offers(res), reply_markup=_append_menu_row(_product_actions_keyboard(kb_products)), parse_mode="Markdown")
 
         elif data == "action:orders":
             res = store_tools.list_customer_orders(db, customer)
-            await query.message.reply_text(_format_orders_text(res["orders"]), parse_mode="Markdown")
+            await query.message.reply_text(_format_orders_text(res["orders"]), reply_markup=_menu_keyboard(), parse_mode="Markdown")
 
         elif data == "action:human":
             esc = store_tools.create_escalation(db, customer, "طلب العميل التحدث مع موظف عبر الزر")
             summary = store_tools.get_customer_summary(db, customer)
             await query.message.reply_text(
                 "👨‍💼 تم تحويل محادثتك إلى فريق المبيعات والدعم الفني. سيتواصل معك موظف في أقرب وقت.\n"
-                "(لإعادة تفعيل المساعد الذكي لاحقًا، أرسل /resume)"
+                "(لإعادة تفعيل المساعد الذكي لاحقًا، أرسل /resume)",
+                reply_markup=_menu_keyboard(),
             )
             await _notify_admin(
                 context,
@@ -569,14 +791,14 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     thanks = "شكراً جزيلاً لتقييمك! 🌟 رأيك يهمنا وسنعمل على خدمتك دائماً بشكل أفضل."
                     if int(stars) <= 2:
                         thanks += "\nنأسف لأن التجربة لم تكن مثالية. سيتواصل معك فريقنا لمعرفة ملاحظاتك وتحسين الخدمة."
-                    await query.message.reply_text(f"✅ {thanks}", parse_mode="Markdown")
+                    await query.message.reply_text(f"✅ {thanks}", reply_markup=_menu_keyboard(), parse_mode="Markdown")
                     await _notify_admin(
                         context,
                         f"⭐ تقييم جديد للطلب {order_code}: {stars}/5\n"
                         f"العميل: {customer.full_name} (@{customer.username})",
                     )
                 else:
-                    await query.message.reply_text(f"⚠️ {res.get('error')}")
+                    await query.message.reply_text(f"⚠️ {res.get('error')}", reply_markup=_menu_keyboard())
 
 
 async def _send_agent_reply(
@@ -584,14 +806,17 @@ async def _send_agent_reply(
     context: ContextTypes.DEFAULT_TYPE,
     customer,
     reply,
+    target_message=None,
 ) -> None:
-    kb = _product_actions_keyboard(reply.suggested_skus)
-    await update.message.reply_text(reply.text, reply_markup=kb)
+    # target_message lets callback suggestions (sug:) reuse the same delivery.
+    target = target_message or update.message
+    kb = _suggest_keyboard(customer, reply.suggested_skus, reply.created_order)
+    await target.reply_text(reply.text, reply_markup=kb)
 
     if reply.created_order:
         o = reply.created_order
         # P0-3: professional invoice/receipt for the customer right after checkout
-        await update.message.reply_text(_format_order_invoice(o), parse_mode="Markdown")
+        await target.reply_text(_format_order_invoice(o), reply_markup=_menu_keyboard(), parse_mode="Markdown")
         items_txt = "\n".join(
             f"  • {it['name']} ({it['sku']}) × {it['qty']}" for it in o["items"]
         )
@@ -653,7 +878,7 @@ async def _handle_tab_tap(update: Update, context: ContextTypes.DEFAULT_TYPE, cu
         lines.append("\nاضغط «أضف للسلة» أسفل أي منتج، أو اسألني عن تفاصيله.")
         await update.message.reply_text(
             "\n".join(lines),
-            reply_markup=_product_actions_keyboard(products),
+            reply_markup=_append_menu_row(_product_actions_keyboard(products)),
             parse_mode="Markdown",
         )
         return True
@@ -773,7 +998,7 @@ async def handle_voice_message(update: Update, context: ContextTypes.DEFAULT_TYP
             )
         except Exception as exc:
             logger.exception("Voice agent error for user %s: %s", user.id, exc)
-            await update.message.reply_text("عذرًا، ما قدرت أفهم الرسالة الصوتية الآن بسبب مشكلة لحظية. جرّب إرسالها مرة ثانية أو اكتب طلبك.")
+            await update.message.reply_text("عذرًا، ما قدرت أفهم الرسالة الصوتية الآن بسبب مشكلة لحظية. جرّب إرسالها مرة ثانية أو اكتب طلبك.", reply_markup=_menu_keyboard())
             return
 
         await _send_agent_reply(update, context, customer, reply)
