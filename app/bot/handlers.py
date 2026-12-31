@@ -218,6 +218,10 @@ def _category_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton("🛒 عرض السلة", callback_data="action:cart"),
         ],
         [
+            InlineKeyboardButton("📹 كاميرات مراقبة", callback_data="cat:Cameras"),
+            InlineKeyboardButton("🔌 كابلات وسويتشات", callback_data="cat:Cable"),
+        ],
+        [
 InlineKeyboardButton("🏆 الأكثر مبيعاً", callback_data="action:best"),
             InlineKeyboardButton("🎁 الباقات والعروض", callback_data="action:bundles"),
         ],

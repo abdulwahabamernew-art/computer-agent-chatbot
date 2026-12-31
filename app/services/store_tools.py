@@ -39,7 +39,8 @@ def serialize_product(p: Product) -> dict:
 BEST_SELLER_SKUS = [
     "NET-TPL-WR840N", "NET-TPL-MR400", "ACC-LOG-M185", "ACC-UPS-650VA",
     "NET-TPL-WA801ND", "LAP-ASU-VIVOBOOK15", "CAM-DAHUA-KIT4", "LAP-MSI-CYBORG15",
-    "SSD-SAM-970-1TB", "NET-TPL-AX73",
+    "SSD-SAM-970-1TB", "NET-TPL-AX73", "LAP-LEN-T490", "NET-KT-GIGA",
+    "NET-TPL-MR100", "CAM-DAH-BUL2MP", "NET-TPL-SG105", "LAP-LEN-T480",
 ]
 
 BUNDLES = {
@@ -48,10 +49,20 @@ BUNDLES = {
         "skus": ["NET-TPL-MR400", "ACC-UPS-650VA", "NET-CAB-CAT6-305"],
         "note": "راوتر 4G + بطارية احتياطية + كيبل شبكة — إنترنت مستقر حتى مع انقطاع الكهرباء",
     },
+    "home_network_kt": {
+        "name": "باقة الإنترنت الاقتصادي",
+        "skus": ["NET-KT-GIGA", "ACC-UPS-650VA", "NET-CAB-CAT6-Q"],
+        "note": "مودم KT الكوري + بطارية احتياطية + كيبل شبكة — الخيار الأوفر لإنترنت الشبكات اللاسلكية",
+    },
     "cctv_shop": {
         "name": "باقة كاميرات المحلات",
         "skus": ["CAM-DAHUA-KIT4", "NET-TPL-SG1016PE"],
         "note": "منظومة كاميرات كاملة + سويتش PoE — مراقبة شاملة لمحلك",
+    },
+    "cctv_single": {
+        "name": "باقة كاميرا واحدة للمحل",
+        "skus": ["CAM-DAH-BUL2MP", "CAM-DAH-XVR8CH"],
+        "note": "كاميرا داهوا خارجية + مسجل 8 قنوات — نقطة بداية مراقبة مثالية",
     },
     "gaming_pc": {
         "name": "باقة تجميعة الألعاب",
@@ -62,6 +73,11 @@ BUNDLES = {
         "name": "باقة الطالب الذكية",
         "skus": ["LAP-ASU-VIVOBOOK15", "ACC-LOG-M185", "ACC-BAG-156"],
         "note": "لابتوب دراسة + ماوس لاسلكي + حقيبة ظهر — جاهز للجامعة",
+    },
+    "office_used": {
+        "name": "باقة المكتب الاقتصادي",
+        "skus": ["LAP-LEN-T490", "ACC-LOG-M185", "NET-ACC-PATCH5M"],
+        "note": "ثينك باد مستعمل موثوق + ماوس + وصلة شبكة — مكتب كامل بأقل تكلفة",
     },
 }
 
