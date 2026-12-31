@@ -291,7 +291,10 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
             return
 
-        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
+        try:
+            await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
+        except Exception:
+            pass  # Typing indicator is cosmetic; never let it abort the agent run
 
         try:
             reply = agent.handle_message(db, customer, user_text=text)
@@ -323,7 +326,10 @@ async def handle_voice_message(update: Update, context: ContextTypes.DEFAULT_TYP
             )
             return
 
-        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
+        try:
+            await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
+        except Exception:
+            pass  # Typing indicator is cosmetic; never let it abort the agent run
 
         try:
             tg_file = await context.bot.get_file(voice.file_id)
