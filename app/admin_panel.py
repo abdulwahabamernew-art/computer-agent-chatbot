@@ -7,9 +7,14 @@ Pages:
   GET  /admin                 -> dashboard (stats + latest orders + low stock)
   GET  /admin/orders?status=  -> orders list with status filter
   POST /admin/orders/{code}/status  -> change status + notify customer on Telegram
-  GET  /admin/products        -> product list
+  GET  /admin/products        -> product list (search/filter/add/toggle)
+  POST /admin/products/add    -> create new product
   POST /admin/products/{sku}/update -> update price / stock
+  POST /admin/products/{sku}/toggle -> activate / deactivate product
   GET  /admin/feedback        -> customer ratings
+  GET  /admin/missed          -> missed demand queries
+  GET  /admin/escalations     -> human handoff escalations
+  POST /admin/escalations/{id}/resolve -> mark escalation resolved
 """
 
 import html
@@ -94,6 +99,8 @@ def _page(title: str, body: str) -> str:
   <a href="/admin/orders">📦 الطلبات</a>
   <a href="/admin/products">🧩 المنتجات</a>
   <a href="/admin/feedback">⭐ التقييمات</a>
+  <a href="/admin/missed">📉 طلبات ضائعة</a>
+  <a href="/admin/escalations">🚨 التصعيدات</a>
 </nav>
 {body}
 </div></body></html>"""
@@ -127,6 +134,7 @@ async def admin_home(request: Request, username: str = Depends(require_admin)):
             ("العملاء", stats["customers_count"]),
             ("متوسط التقييم ⭐", stats["avg_rating"] if stats["avg_rating"] is not None else "-"),
             ("تصعيدات مفتوحة", stats["open_escalations"]),
+            ("طلبات ضائعة", stats["missed_demand_count"]),
         ]
     )
     rows = "".join(
@@ -217,27 +225,125 @@ async def admin_update_order_status(
 
 
 @router.get("/products", response_class=HTMLResponse)
-async def admin_products(request: Request, username: str = Depends(require_admin)):
+async def admin_products(
+    request: Request,
+    q: str = "",
+    category: str = "",
+    low: int = 0,
+    username: str = Depends(require_admin),
+):
     with SessionLocal() as db:
-        products = store_tools.list_all_products(db)
+        all_prods = store_tools.list_all_products(db)
+        categories = sorted({p["category"] for p in all_prods if p.get("category")})
+        products = store_tools.list_all_products(db, q=q, category=category, low_only=bool(low))
+    cat_opts = '<option value="">كل الأقسام</option>' + "".join(
+        f'<option value="{html.escape(c)}"{" selected" if c == category else ""}>{html.escape(c)}</option>'
+        for c in categories
+    )
+    add_cat_opts = "".join(
+        f'<option value="{html.escape(c)}">{html.escape(c)}</option>'
+        for c in (categories or ["Laptops", "Networking", "Cameras", "Components", "Accessories"])
+    )
     rows = ""
     for p in products:
+        active = p.get("is_active", True)
+        status_txt = (
+            ("✅ متوفر" if p["stock_qty"] > 0 else "❌ نافد")
+            if active
+            else "⛔ معطّل"
+        )
+        toggle_label = "تعطيل" if active else "تفعيل"
+        toggle_bg = "#667085" if active else "#14632e"
         rows += f"""<tr>
 <td>{html.escape(p['name'])}<br><span class="muted">{html.escape(p['sku'])} — {html.escape(p['category'])}</span></td>
 <td><form method="post" action="/admin/products/{html.escape(p['sku'])}/update" style="display:flex;gap:6px;align-items:center">
 <input type="number" step="0.01" min="0" name="price_usd" value="{p['price_usd']}" style="width:90px" title="السعر بالدولار">
 <input type="number" step="1" min="0" name="stock_qty" value="{p['stock_qty']}" style="width:80px" title="الكمية بالمخزون">
 <button type="submit">حفظ</button></form></td>
-<td>{'✅ متوفر' if p['stock_qty'] > 0 else '❌ نافد'}</td></tr>"""
+<td>{status_txt}<form method="post" action="/admin/products/{html.escape(p['sku'])}/toggle" style="margin-top:6px">
+<input type="hidden" name="active" value="{'0' if active else '1'}">
+<button type="submit" style="background:{toggle_bg};padding:4px 10px;font-size:12px">{toggle_label}</button></form></td></tr>"""
     err = request.query_params.get("error", "")
     ok_msg = request.query_params.get("ok", "")
     body = f"""
 <h1>🧩 المنتجات ({len(products)})</h1>
 {'<div class="err">' + html.escape(err) + "</div>" if err else ""}
 {'<div class="ok">' + html.escape(ok_msg) + "</div>" if ok_msg else ""}
-<table><tr><th>المنتج</th><th>السعر ($) / الكمية</th><th>الحالة</th></tr>{rows}</table>
+<form method="get" action="/admin/products" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px">
+  <input type="text" name="q" value="{html.escape(q)}" placeholder="بحث بالاسم أو SKU أو الماركة" style="padding:6px 10px;border:1px solid #ccd3e0;border-radius:8px;min-width:220px">
+  <select name="category">{cat_opts}</select>
+  <label style="font-size:13px"><input type="checkbox" name="low" value="1"{' checked' if low else ''}> مخزون منخفض/نافد فقط (≤3)</label>
+  <button type="submit">تصفية</button>
+  <a href="/admin/products" class="muted" style="text-decoration:none">إعادة ضبط</a>
+</form>
+<details style="background:#fff;padding:12px 16px;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08);margin-bottom:16px">
+  <summary style="cursor:pointer;font-weight:700">➕ إضافة منتج جديد</summary>
+  <form method="post" action="/admin/products/add" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center">
+    <input type="text" name="sku" required placeholder="SKU (مثال: LAP-HP-15)" style="padding:6px 8px;border:1px solid #ccd3e0;border-radius:8px">
+    <input type="text" name="name" required placeholder="اسم المنتج" style="padding:6px 8px;border:1px solid #ccd3e0;border-radius:8px;min-width:200px">
+    <input type="text" name="brand" required placeholder="الماركة" style="padding:6px 8px;border:1px solid #ccd3e0;border-radius:8px">
+    <select name="category" required>{add_cat_opts}</select>
+    <input type="number" step="0.01" min="0" name="price_usd" required placeholder="السعر ($)" style="width:100px">
+    <input type="number" step="1" min="0" name="stock_qty" required value="5" placeholder="الكمية" style="width:90px">
+    <input type="number" step="1" min="0" name="warranty_months" value="12" placeholder="الضمان (شهر)" style="width:110px">
+    <input type="text" name="description" placeholder="وصف مختصر (اختياري)" style="padding:6px 8px;border:1px solid #ccd3e0;border-radius:8px;min-width:240px">
+    <button type="submit">إضافة المنتج</button>
+  </form>
+</details>
+<table><tr><th>المنتج</th><th>السعر ($) / الكمية</th><th>الحالة</th></tr>{rows or '<tr><td colspan="3">لا توجد منتجات مطابقة</td></tr>'}</table>
 """
     return HTMLResponse(_page("المنتجات", body))
+
+
+@router.post("/products/add", include_in_schema=False)
+async def admin_add_product(
+    sku: str = Form(...),
+    name: str = Form(...),
+    brand: str = Form(...),
+    category: str = Form(...),
+    price_usd: float = Form(...),
+    stock_qty: int = Form(...),
+    warranty_months: int = Form(12),
+    description: str = Form(""),
+    username: str = Depends(require_admin),
+):
+    with SessionLocal() as db:
+        res = store_tools.create_product_admin(
+            db,
+            sku=sku,
+            name=name,
+            brand=brand,
+            category=category,
+            price_usd=price_usd,
+            stock_qty=stock_qty,
+            warranty_months=warranty_months,
+            description=description,
+        )
+    if not res.get("ok"):
+        return RedirectResponse(
+            url=f"/admin/products?error={html.escape(res.get('error', 'حدث خطأ'))}", status_code=303
+        )
+    return RedirectResponse(
+        url=f"/admin/products?ok={html.escape('تم إضافة المنتج ' + sku.strip().upper())}", status_code=303
+    )
+
+
+@router.post("/products/{sku}/toggle", include_in_schema=False)
+async def admin_toggle_product(
+    sku: str,
+    active: int = Form(...),
+    username: str = Depends(require_admin),
+):
+    with SessionLocal() as db:
+        res = store_tools.update_product_price_stock(db, sku, is_active=bool(active))
+    if not res.get("ok"):
+        return RedirectResponse(
+            url=f"/admin/products?error={html.escape(res.get('error', 'حدث خطأ'))}", status_code=303
+        )
+    msg = "تم تفعيل المنتج " if active else "تم تعطيل المنتج "
+    return RedirectResponse(
+        url=f"/admin/products?ok={html.escape(msg + sku)}", status_code=303
+    )
 
 
 @router.post("/products/{sku}/update", include_in_schema=False)
@@ -288,3 +394,80 @@ async def admin_feedback(username: str = Depends(require_admin)):
 {body_rows or '<tr><td colspan="4">لا توجد تقييمات بعد — ستظهر هنا بعد توصيل أول طلب وتقييمه</td></tr>'}</table>
 """
     return HTMLResponse(_page("التقييمات", body))
+
+
+@router.get("/missed", response_class=HTMLResponse)
+async def admin_missed(username: str = Depends(require_admin)):
+    with SessionLocal() as db:
+        items = store_tools.list_missed_demand(db, limit=150)
+    reason_ar = {"out_of_stock": "نافد من المخزون", "not_found": "غير موجود بالكتالوج"}
+    rows = "".join(
+        f"<tr><td>{html.escape(it['requested_query'])}</td>"
+        f"<td>{html.escape(it['matched_sku'] or '-')}</td>"
+        f"<td><span class=\"badge\">{html.escape(reason_ar.get(it['reason'], it['reason']))}</span></td>"
+        f"<td class=\"muted\">{html.escape(it['telegram_user_id'] or '-')}</td>"
+        f"<td class=\"muted\">{html.escape((it['created_at'] or '')[:16].replace('T', ' '))}</td></tr>"
+        for it in items
+    )
+    body = f"""
+<h1>📉 الطلبات الضائعة ({len(items)})</h1>
+<p class="muted">المنتجات التي بحث عنها العملاء ولم تكن متوفرة أو غير موجودة في الكتالوج.</p>
+<table><tr><th>ما طلبه العميل</th><th>أقرب SKU</th><th>السبب</th><th>معرّف تيليجرام</th><th>التاريخ</th></tr>
+{rows or '<tr><td colspan="5">لا توجد طلبات ضائعة مسجلة بعد</td></tr>'}</table>
+"""
+    return HTMLResponse(_page("الطلبات الضائعة", body))
+
+
+@router.get("/escalations", response_class=HTMLResponse)
+async def admin_escalations(request: Request, status: str = "", username: str = Depends(require_admin)):
+    with SessionLocal() as db:
+        items = store_tools.list_escalations(db, status=status, limit=150)
+    status_ar = {"open": "مفتوح", "resolved": "تمت المعالجة"}
+    rows = ""
+    for e in items:
+        action_html = (
+            f'<form method="post" action="/admin/escalations/{e["id"]}/resolve">'
+            f'<button type="submit" style="background:#14632e">تمت المعالجة</button></form>'
+            if e["status"] == "open"
+            else '<span class="muted">—</span>'
+        )
+        rows += (
+            f"<tr><td>#{e['id']}</td>"
+            f"<td>{html.escape(e['customer_name'])}<br><span class=\"muted\">{html.escape(e['phone'] or e['telegram_user_id'])}</span></td>"
+            f"<td>{html.escape(e['reason'])}<br><span class=\"muted\">{html.escape(e['summary'])}</span></td>"
+            f"<td><span class=\"badge\">{html.escape(status_ar.get(e['status'], e['status']))}</span></td>"
+            f"<td class=\"muted\">{html.escape((e['created_at'] or '')[:16].replace('T', ' '))}</td>"
+            f"<td>{action_html}</td></tr>"
+        )
+    ok_msg = request.query_params.get("ok", "")
+    err = request.query_params.get("error", "")
+    body = f"""
+<h1>🚨 التصعيدات والتحويل البشري ({len(items)})</h1>
+{'<div class="err">' + html.escape(err) + "</div>" if err else ""}
+{'<div class="ok">' + html.escape(ok_msg) + "</div>" if ok_msg else ""}
+<form method="get" action="/admin/escalations" style="margin-bottom:14px">
+  <select name="status">
+    <option value=""{' selected' if not status else ''}>كل الحالات</option>
+    <option value="open"{' selected' if status == 'open' else ''}>مفتوح فقط</option>
+    <option value="resolved"{' selected' if status == 'resolved' else ''}>تمت المعالجة</option>
+  </select>
+  <button type="submit">تصفية</button>
+</form>
+<table><tr><th>#</th><th>العميل</th><th>السبب / الملخص</th><th>الحالة</th><th>التاريخ</th><th>إجراء</th></tr>
+{rows or '<tr><td colspan="6">لا توجد تصعيدات مطابقة</td></tr>'}</table>
+"""
+    return HTMLResponse(_page("التصعيدات", body))
+
+
+@router.post("/escalations/{escalation_id}/resolve", include_in_schema=False)
+async def admin_resolve_escalation(escalation_id: int, username: str = Depends(require_admin)):
+    with SessionLocal() as db:
+        res = store_tools.resolve_escalation(db, escalation_id)
+    if not res.get("ok"):
+        return RedirectResponse(
+            url=f"/admin/escalations?error={html.escape(res.get('error', 'حدث خطأ'))}", status_code=303
+        )
+    return RedirectResponse(
+        url=f"/admin/escalations?ok={html.escape(f'تم إغلاق التصعيد #{escalation_id} وإعادة تفعيل البوت للعميل')}",
+        status_code=303,
+    )

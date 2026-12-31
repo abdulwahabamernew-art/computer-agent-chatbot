@@ -630,12 +630,42 @@ def list_all_orders(db: Session, status: str = "", limit: int = 100) -> list[dic
     ]
 
 
-def list_all_products(db: Session) -> list[dict]:
-    rows = db.query(Product).order_by(Product.category.asc(), Product.name.asc()).all()
-    return [serialize_product(p) for p in rows]
+def list_all_products(
+    db: Session,
+    q: str = "",
+    category: str = "",
+    low_only: bool = False,
+) -> list[dict]:
+    query = db.query(Product)
+    if category.strip():
+        query = query.filter(Product.category == category.strip())
+    if q.strip():
+        term = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                Product.name.ilike(term),
+                Product.sku.ilike(term),
+                Product.brand.ilike(term),
+            )
+        )
+    if low_only:
+        query = query.filter(Product.stock_qty <= 3)
+    rows = query.order_by(Product.category.asc(), Product.name.asc()).all()
+    out = []
+    for p in rows:
+        item = serialize_product(p)
+        item["is_active"] = bool(p.is_active)
+        out.append(item)
+    return out
 
 
-def update_product_price_stock(db: Session, sku: str, price_usd: float | None = None, stock_qty: int | None = None) -> dict:
+def update_product_price_stock(
+    db: Session,
+    sku: str,
+    price_usd: float | None = None,
+    stock_qty: int | None = None,
+    is_active: bool | None = None,
+) -> dict:
     p = db.query(Product).filter(Product.sku.ilike(sku.strip())).first()
     if not p:
         return {"ok": False, "error": "المنتج غير موجود."}
@@ -647,8 +677,101 @@ def update_product_price_stock(db: Session, sku: str, price_usd: float | None = 
         if stock_qty < 0:
             return {"ok": False, "error": "الكمية لا يمكن أن تكون سالبة."}
         p.stock_qty = stock_qty
+    if is_active is not None:
+        p.is_active = bool(is_active)
     db.commit()
-    return {"ok": True, "product": serialize_product(p)}
+    item = serialize_product(p)
+    item["is_active"] = bool(p.is_active)
+    return {"ok": True, "product": item}
+
+
+def create_product_admin(
+    db: Session,
+    sku: str,
+    name: str,
+    brand: str,
+    category: str,
+    price_usd: float,
+    stock_qty: int,
+    warranty_months: int = 12,
+    description: str = "",
+) -> dict:
+    sku_clean = sku.strip().upper()
+    name_clean = name.strip()
+    brand_clean = brand.strip()
+    category_clean = category.strip()
+    if not (sku_clean and name_clean and brand_clean and category_clean):
+        return {"ok": False, "error": "يرجى تعبئة الحقول المطلوبة: SKU، الاسم، الماركة، والقسم."}
+    if price_usd < 0 or stock_qty < 0 or warranty_months < 0:
+        return {"ok": False, "error": "السعر والكمية والضمان لا يمكن أن تكون سالبة."}
+    existing = db.query(Product).filter(Product.sku.ilike(sku_clean)).first()
+    if existing:
+        return {"ok": False, "error": f"رمز المنتج {sku_clean} مستخدم بالفعل."}
+    p = Product(
+        sku=sku_clean,
+        name=name_clean,
+        brand=brand_clean,
+        category=category_clean,
+        price_usd=round(price_usd, 2),
+        stock_qty=stock_qty,
+        warranty_months=warranty_months,
+        description=description.strip(),
+        is_active=True,
+    )
+    db.add(p)
+    db.commit()
+    item = serialize_product(p)
+    item["is_active"] = True
+    return {"ok": True, "product": item}
+
+
+def list_missed_demand(db: Session, limit: int = 100) -> list[dict]:
+    rows = db.query(MissedDemand).order_by(MissedDemand.id.desc()).limit(limit).all()
+    return [
+        {
+            "id": r.id,
+            "telegram_user_id": r.telegram_user_id,
+            "requested_query": r.requested_query,
+            "matched_sku": r.matched_sku,
+            "reason": r.reason,
+            "created_at": r.created_at.isoformat() if r.created_at else "",
+        }
+        for r in rows
+    ]
+
+
+def list_escalations(db: Session, status: str = "", limit: int = 100) -> list[dict]:
+    q = db.query(Escalation)
+    if status.strip():
+        q = q.filter(Escalation.status == status.strip())
+    rows = q.order_by(Escalation.id.desc()).limit(limit).all()
+    out = []
+    for e in rows:
+        cust = db.query(Customer).filter(Customer.id == e.customer_id).first()
+        out.append({
+            "id": e.id,
+            "customer_name": cust.full_name if cust else "-",
+            "username": cust.username if cust else "",
+            "telegram_user_id": cust.telegram_user_id if cust else "",
+            "phone": cust.phone if cust else "",
+            "reason": e.reason,
+            "summary": e.summary,
+            "status": e.status,
+            "created_at": e.created_at.isoformat() if e.created_at else "",
+        })
+    return out
+
+
+def resolve_escalation(db: Session, escalation_id: int) -> dict:
+    e = db.query(Escalation).filter(Escalation.id == escalation_id).first()
+    if not e:
+        return {"ok": False, "error": "التصعيد غير موجود."}
+    e.status = "resolved"
+    cust = db.query(Customer).filter(Customer.id == e.customer_id).first()
+    if cust is not None:
+        cust.handoff_active = False
+    db.commit()
+    return {"ok": True, "id": e.id, "status": e.status}
 
 
 def get_dashboard_stats(db: Session) -> dict:
@@ -681,4 +804,5 @@ def get_dashboard_stats(db: Session) -> dict:
         "low_stock_count": low_stock,
         "out_of_stock_count": out_of_stock,
         "open_escalations": db.query(Escalation).filter(Escalation.status == "open").count(),
+        "missed_demand_count": db.query(MissedDemand).count(),
     }
