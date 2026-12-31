@@ -242,6 +242,15 @@ def _complementary_suggestion(customer, product: dict) -> dict | None:
     return None
 
 
+def _fmt_price(amount_usd: float) -> str:
+    """Format USD price, optionally appending approximate YER when USD_TO_YER_RATE > 0."""
+    rate = settings.usd_to_yer_rate
+    if rate and rate > 0:
+        yer = int(round(amount_usd * rate))
+        return f"${amount_usd} (≈ {yer:,} ر.ي)"
+    return f"${amount_usd}"
+
+
 def _format_cart_text(cart: dict) -> str:
     if not cart["items"]:
         return "🛒 سلتك فارغة حاليًا.\nيمكنك تصفح المنتجات أو سؤال البوت عمّا تحتاجه."
@@ -249,9 +258,9 @@ def _format_cart_text(cart: dict) -> str:
     for item in cart["items"]:
         lines.append(
             f"• {item['name']} (`{item['sku']}`)\n"
-            f"  الكمية: {item['qty']} × ${item['unit_price_usd']} = ${item['subtotal_usd']}"
+            f"  الكمية: {item['qty']} × ${item['unit_price_usd']} = {_fmt_price(item['subtotal_usd'])}"
         )
-    lines.append(f"\n💰 **الإجمالي:** ${cart['total_usd']}")
+    lines.append(f"\n💰 **الإجمالي:** {_fmt_price(cart['total_usd'])}")
     lines.append("\nلإتمام الطلب، أرسل لي رسالة تتضمن: **الاسم الكامل، رقم الهاتف، والمدينة**.")
     return "\n".join(lines)
 
@@ -262,7 +271,7 @@ def _format_orders_text(orders: list[dict]) -> str:
     lines = ["📦 **طلباتي الأخيرة:**", ""]
     for o in orders:
         lines.append(f"• **{o['order_code']}** — {o['status_ar']}")
-        lines.append(f"  💰 الإجمالي: ${o['total_usd']} | 🏙 المدينة: {o['city']} | 🧩 القطع: {o['item_count']}")
+        lines.append(f"  💰 الإجمالي: {_fmt_price(o['total_usd'])} | 🏙 المدينة: {o['city']} | 🧩 القطع: {o['item_count']}")
     lines.append("\nلتتبع طلب محدد، أرسل رقمه مثل: ORD-XXXXXX")
     return "\n".join(lines)
 
@@ -277,13 +286,13 @@ def _format_tracking_text(t: dict) -> str:
     lines.append("🧩 **محتويات الطلب:**")
     for it in t["items"]:
         lines.append(f"• {it['name']} ({it['sku']}) × {it['qty']} = ${round(it['qty'] * it['unit_price_usd'], 2)}")
-    lines.append(f"\n💰 **الإجمالي:** ${t['total_usd']}")
+    lines.append(f"\n💰 **الإجمالي:** {_fmt_price(t['total_usd'])}")
     return "\n".join(lines)
 
 def _format_product_line(p: dict, rank: int | None = None) -> str:
     medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank or 0, "•")
     stock = f"المتوفر: {p['stock_qty']}" if p.get("stock_qty") is not None else ""
-    return f"{medal} **{p['name']}** (`{p['sku']}`)\n   💲 ${p['price_usd']}" + (f" | {stock}" if stock else "")
+    return f"{medal} **{p['name']}** (`{p['sku']}`)\n   💲 {_fmt_price(p['price_usd'])}" + (f" | {stock}" if stock else "")
 
 
 def _format_best_sellers(products: list[dict]) -> str:
@@ -297,7 +306,7 @@ def _format_best_sellers(products: list[dict]) -> str:
 def _format_bundles(bundles: list[dict]) -> str:
     lines = ["🎁 **باقات جاهزة بتوفير الوقت والجهد:**", ""]
     for b in bundles:
-        lines.append(f"🧩 **{b['name']}** — ${b['total_usd']}")
+        lines.append(f"🧩 **{b['name']}** — {_fmt_price(b['total_usd'])}")
         lines.append(f"   {b['note']}")
         for it in b["items"]:
             lines.append(f"   • {it['name']} (${it['price_usd']})")
@@ -357,7 +366,7 @@ def _format_order_invoice(order: dict) -> str:
         lines.append(
             f"• {it['name']} ({it['sku']}) × {it['qty']} = ${round(it['qty'] * it['unit_price_usd'], 2)}"
         )
-    lines.append(f"\n💰 **الإجمالي:** ${order['total_usd']}")
+    lines.append(f"\n💰 **الإجمالي:** {_fmt_price(order['total_usd'])}")
     lines.append("📌 **الحالة:** جديد - بانتظار التأكيد")
     lines.append("\nسنعلمك فور تأكيد الطلب وشحنه. لتتبع طلبك لاحقاً أرسل:")
     lines.append(f"`/orders {order['order_code']}`")
@@ -636,17 +645,73 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return
 
         if data == "action:checkout_hint":
-            # Phase 2: checkout guidance from the contextual suggestion bar.
+            # Phase 2 + returning-customer quick checkout: offer one-tap order when phone & city exist.
+            btns = []
+            extra = ""
+            if customer.phone and customer.city and customer.full_name:
+                extra = (
+                    f"\n\n⚡ لديك بيانات محفوظة:\n"
+                    f"👤 {customer.full_name} | 📞 {customer.phone} | 🏙 {customer.city}\n"
+                    "يمكنك تأكيد الطلب مباشرة بالزر أدناه:"
+                )
+                btns.append([InlineKeyboardButton("⚡ تأكيد ببياناتي السابقة", callback_data="action:quick_checkout")])
+            btns.append([InlineKeyboardButton("🛒 عرض السلة", callback_data="action:cart")])
             await query.message.reply_text(
                 "🛒 لإتمام الطلب أرسل لي رسالة واحدة تتضمن:\n"
                 "**الاسم الكامل، رقم الهاتف، والمدينة**\n"
-                "مثال: أحمد محمد، 770123456، صنعاء\n\n"
-                "أو اضغط «عرض السلة» لمراجعة محتوياتها أولاً.",
-                reply_markup=_append_menu_row(InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🛒 عرض السلة", callback_data="action:cart")]
-                ])),
+                "مثال: أحمد محمد، 770123456، صنعاء" + extra,
+                reply_markup=_append_menu_row(InlineKeyboardMarkup(btns)),
                 parse_mode="Markdown",
             )
+            return
+
+        if data == "action:quick_checkout":
+            if not (customer.full_name and customer.phone and customer.city):
+                await query.message.reply_text(
+                    "يرجى إرسال الاسم الكامل، رقم الهاتف، والمدينة لإتمام الطلب.",
+                    reply_markup=_menu_keyboard(),
+                )
+                return
+            res = store_tools.create_order_from_cart(
+                db, customer, customer.full_name, customer.phone, customer.city
+            )
+            if not res.get("ok"):
+                await query.message.reply_text(f"⚠️ {res.get('error', 'تعذر إنشاء الطلب.')}", reply_markup=_menu_keyboard())
+                return
+            await query.message.reply_text(_format_order_invoice(res), reply_markup=_menu_keyboard(), parse_mode="Markdown")
+            items_txt = "\n".join(f"  • {it['name']} ({it['sku']}) × {it['qty']}" for it in res["items"])
+            admin_kb = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("✅ تأكيد", callback_data=f"ord:{res['order_code']}:confirmed"),
+                    InlineKeyboardButton("🚚 تم الشحن", callback_data=f"ord:{res['order_code']}:shipped"),
+                    InlineKeyboardButton("📬 تم التوصيل", callback_data=f"ord:{res['order_code']}:delivered"),
+                    InlineKeyboardButton("❌ إلغاء", callback_data=f"ord:{res['order_code']}:cancelled"),
+                ]
+            ])
+            await _notify_admin(
+                context,
+                f"🛒 طلب جديد (سريع): {res['order_code']}\n"
+                f"العميل: {res['customer_name']}\n"
+                f"الهاتف: {res['phone']}\n"
+                f"المدينة: {res['city']}\n"
+                f"الإجمالي: ${res['total_usd']}\n"
+                f"المنتجات:\n{items_txt}",
+                reply_markup=admin_kb,
+            )
+            low_alerts = res.get("low_stock_alerts") or []
+            if low_alerts:
+                alert_lines = [
+                    (
+                        f"  🔴 نفد تماماً: {a['name']} ({a['sku']})"
+                        if a["stock_qty"] <= 0
+                        else f"  🟠 منخفض ({a['stock_qty']} متبقي): {a['name']} ({a['sku']})"
+                    )
+                    for a in low_alerts
+                ]
+                await _notify_admin(
+                    context,
+                    "⚠️ تنبيه مخزون بعد الطلب " + res["order_code"] + ":\n" + "\n".join(alert_lines),
+                )
             return
 
         if data.startswith("sug:"):

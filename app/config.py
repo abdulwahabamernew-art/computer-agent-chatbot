@@ -26,6 +26,9 @@ class Settings(BaseSettings):
 
     store_name: str = "عالم الحاسوب"
     store_currency: str = "USD"
+    # Optional USD -> YER exchange rate. Set to > 0 in Render (e.g. 530) to show
+    # approximate Yemeni Rial prices alongside USD. Leave 0 to show USD only.
+    usd_to_yer_rate: float = 0.0
 
     @property
     def normalized_database_url(self) -> str:
