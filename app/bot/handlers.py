@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.ext import (
@@ -31,6 +31,30 @@ def _format_cart_text(cart: dict) -> str:
     lines.append("\nلإتمام الطلب، أرسل لي رسالة تتضمن: **الاسم الكامل، رقم الهاتف، والمدينة**.")
     return "\n".join(lines)
 
+
+def _format_orders_text(orders: list[dict]) -> str:
+    if not orders:
+        return "📦 لا توجد طلبات بعد.\nتصفح المنتجات أو اسألني عمّا تحتاجه، وسأساعدك في إنشاء طلبك الأول."
+    lines = ["📦 **طلباتي الأخيرة:**", ""]
+    for o in orders:
+        lines.append(f"• **{o['order_code']}** — {o['status_ar']}")
+        lines.append(f"  💰 الإجمالي: ${o['total_usd']} | 🏙 المدينة: {o['city']} | 🧩 القطع: {o['item_count']}")
+    lines.append("\nلتتبع طلب محدد، أرسل رقمه مثل: ORD-XXXXXX")
+    return "\n".join(lines)
+
+
+def _format_tracking_text(t: dict) -> str:
+    lines = [f"🚚 **تتبع الطلب {t['order_code']}**", f"الحالة الحالية: **{t['status_ar']}**", ""]
+    lines.append("🕓 **سجل التتبع:**")
+    for e in t["timeline"]:
+        when = (e["at"] or "")[:16].replace("T", " ")
+        lines.append(f"• {e['status_ar']}" + (f" — {when}" if when else "") + (f" ({e['note']})" if e["note"] and e["note"] != e["status_ar"] else ""))
+    lines.append("")
+    lines.append("🧩 **محتويات الطلب:**")
+    for it in t["items"]:
+        lines.append(f"• {it['name']} ({it['sku']}) × {it['qty']} = ${round(it['qty'] * it['unit_price_usd'], 2)}")
+    lines.append(f"\n💰 **الإجمالي:** ${t['total_usd']}")
+    return "\n".join(lines)
 
 def _category_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
@@ -106,6 +130,7 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "الأوامر المتاحة:\n"
         "/start - القائمة الرئيسية والأقسام\n"
         "/cart - عرض السلة الحالية\n"
+        "/orders - طلباتي وتتبعها (أو /orders ORD-XXXXXX)\n"
         "/clear - بدء محادثة جديدة ومسح السجل\n"
         "/resume - إعادة تفعيل المساعد الذكي بعد التحويل البشري\n"
         "/help - عرض المساعدة\n\n"
@@ -134,6 +159,19 @@ async def cmd_cart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         parse_mode="Markdown",
     )
 
+
+async def cmd_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    user = update.effective_user
+    arg = (context.args[0] if context.args else "").strip()
+    with SessionLocal() as db:
+        customer = store_tools.get_or_create_customer(db, str(user.id), user.full_name or "", user.username or "")
+        if arg:
+            t = store_tools.get_order_tracking(db, arg, customer=customer)
+            text = _format_tracking_text(t) if t.get("ok") else f"⚠️ {t.get('error', 'لم يتم العثور على الطلب.')}"
+        else:
+            res = store_tools.list_customer_orders(db, customer)
+            text = _format_orders_text(res["orders"])
+    await update.message.reply_text(text, parse_mode="Markdown")
 
 async def cmd_clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
@@ -249,6 +287,7 @@ async def _send_agent_reply(
             [
                 InlineKeyboardButton("✅ تأكيد", callback_data=f"ord:{o['order_code']}:confirmed"),
                 InlineKeyboardButton("🚚 تم الشحن", callback_data=f"ord:{o['order_code']}:shipped"),
+                InlineKeyboardButton("📬 تم التوصيل", callback_data=f"ord:{o['order_code']}:delivered"),
                 InlineKeyboardButton("❌ إلغاء", callback_data=f"ord:{o['order_code']}:cancelled"),
             ]
         ])
@@ -356,6 +395,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("cart", cmd_cart))
+    app.add_handler(CommandHandler("orders", cmd_orders))
     app.add_handler(CommandHandler("clear", cmd_clear))
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CallbackQueryHandler(handle_callback))

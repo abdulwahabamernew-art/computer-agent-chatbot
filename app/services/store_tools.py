@@ -1,4 +1,4 @@
-import uuid
+﻿import uuid
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,7 @@ from app.db.models import (
     MissedDemand,
     Order,
     OrderItem,
+    OrderTrackingEvent,
     Policy,
     Product,
 )
@@ -271,6 +272,8 @@ def create_order_from_cart(
     db.add(order)
     db.flush()
 
+    db.add(OrderTrackingEvent(order_id=order.id, status="new", note="تم استلام طلبك بنجاح"))
+
     for r in rows:
         db.add(OrderItem(
             order_id=order.id,
@@ -310,6 +313,72 @@ def create_order_from_cart(
     }
 
 
+ORDER_STATUS_AR = {
+    "new": "جديد - بانتظار التأكيد",
+    "confirmed": "تم التأكيد - قيد التجهيز",
+    "shipped": "تم الشحن - في الطريق إليك",
+    "delivered": "تم التوصيل",
+    "cancelled": "ملغي",
+}
+
+
+def list_customer_orders(db: Session, customer: Customer, limit: int = 5) -> dict:
+    orders = (
+        db.query(Order)
+        .filter(Order.customer_id == customer.id)
+        .order_by(Order.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return {
+        "ok": True,
+        "orders": [
+            {
+                "order_code": o.order_code,
+                "status": o.status,
+                "status_ar": ORDER_STATUS_AR.get(o.status, o.status),
+                "total_usd": o.total_usd,
+                "city": o.city,
+                "created_at": o.created_at.isoformat() if o.created_at else None,
+                "item_count": len(o.items),
+            }
+            for o in orders
+        ],
+    }
+
+
+def get_order_tracking(db: Session, order_code: str, customer: Customer | None = None) -> dict:
+    q = db.query(Order).filter(Order.order_code.ilike(order_code.strip()))
+    if customer is not None:
+        q = q.filter(Order.customer_id == customer.id)
+    order = q.first()
+    if not order:
+        return {"ok": False, "error": f"لم يتم العثور على طلب برقم {order_code}."}
+    timeline = [
+        {
+            "status": e.status,
+            "status_ar": ORDER_STATUS_AR.get(e.status, e.status),
+            "note": e.note or "",
+            "at": e.created_at.isoformat() if e.created_at else None,
+        }
+        for e in order.tracking_events
+    ]
+    return {
+        "ok": True,
+        "order_code": order.order_code,
+        "status": order.status,
+        "status_ar": ORDER_STATUS_AR.get(order.status, order.status),
+        "total_usd": order.total_usd,
+        "city": order.city,
+        "customer_name": order.customer_name,
+        "phone": order.phone,
+        "items": [
+            {"sku": it.sku, "name": it.product_name, "qty": it.qty, "unit_price_usd": it.unit_price_usd}
+            for it in order.items
+        ],
+        "timeline": timeline,
+    }
+
 def get_order_status(db: Session, order_code: str, customer: Customer | None = None) -> dict:
     q = db.query(Order).filter(Order.order_code.ilike(order_code.strip()))
     if customer is not None:
@@ -331,7 +400,7 @@ def get_order_status(db: Session, order_code: str, customer: Customer | None = N
 
 
 def update_order_status(db: Session, order_code: str, new_status: str) -> dict:
-    allowed = {"new", "confirmed", "shipped", "cancelled"}
+    allowed = {"new", "confirmed", "shipped", "delivered", "cancelled"}
     if new_status not in allowed:
         return {"ok": False, "error": f"حالة غير صالحة: {new_status}"}
     order = db.query(Order).filter(Order.order_code.ilike(order_code.strip())).first()
@@ -339,7 +408,10 @@ def update_order_status(db: Session, order_code: str, new_status: str) -> dict:
         return {"ok": False, "error": "الطلب غير موجود."}
 
     old_status = order.status
+    if old_status == new_status:
+        return {"ok": True, "order_code": order.order_code, "status": order.status, "customer_id": order.customer_id, "unchanged": True}
     order.status = new_status
+    db.add(OrderTrackingEvent(order_id=order.id, status=new_status, note=ORDER_STATUS_AR.get(new_status, new_status)))
     # Return stock if cancelled from an active status
     if new_status == "cancelled" and old_status != "cancelled":
         for it in order.items:
