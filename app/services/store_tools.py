@@ -1,13 +1,15 @@
-﻿import uuid
+import uuid
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.db.models import (
     CartItem,
     Customer,
+    ConversationMessage,
     Escalation,
     MissedDemand,
     Order,
+    OrderFeedback,
     OrderItem,
     OrderTrackingEvent,
     Policy,
@@ -505,3 +507,154 @@ def create_escalation(db: Session, customer: Customer, reason: str, summary: str
     db.add(esc)
     db.commit()
     return {"ok": True, "escalation_id": esc.id, "handoff_active": True}
+
+
+# ---------- Post-delivery feedback (CSAT) ----------
+
+def submit_order_feedback(db: Session, customer: Customer, order_code: str, rating: int) -> dict:
+    """Save (or update) the customer's 1-5 star rating for a delivered order."""
+    if rating < 1 or rating > 5:
+        return {"ok": False, "error": "التقييم يجب أن يكون بين 1 و5 نجوم."}
+    order = (
+        db.query(Order)
+        .filter(Order.order_code.ilike(order_code.strip()), Order.customer_id == customer.id)
+        .first()
+    )
+    if not order:
+        return {"ok": False, "error": f"لم يتم العثور على طلب برقم {order_code}."}
+    if order.status != "delivered":
+        return {"ok": False, "error": "التقييم متاح بعد توصيل الطلب."}
+    fb = db.query(OrderFeedback).filter(OrderFeedback.order_id == order.id).first()
+    if fb:
+        fb.rating = rating
+    else:
+        fb = OrderFeedback(order_id=order.id, customer_id=customer.id, rating=rating)
+        db.add(fb)
+    db.commit()
+    return {"ok": True, "order_code": order.order_code, "rating": rating}
+
+
+def get_customer_summary(db: Session, customer: Customer) -> dict:
+    """Rich customer context for the admin (panel + escalation alerts)."""
+    orders = (
+        db.query(Order)
+        .filter(Order.customer_id == customer.id)
+        .order_by(Order.id.desc())
+        .limit(5)
+        .all()
+    )
+    total_spent = sum(o.total_usd for o in orders)
+    last_msgs = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.customer_id == customer.id)
+        .order_by(ConversationMessage.id.desc())
+        .limit(4)
+        .all()
+    )
+    last_msgs.reverse()
+    return {
+        "customer_id": customer.id,
+        "full_name": customer.full_name or "",
+        "username": customer.username or "",
+        "telegram_user_id": customer.telegram_user_id,
+        "phone": customer.phone or "",
+        "city": customer.city or "",
+        "orders_count": len(orders),
+        "total_spent_usd": round(total_spent, 2),
+        "orders": [
+            {
+                "order_code": o.order_code,
+                "status": o.status,
+                "status_ar": ORDER_STATUS_AR.get(o.status, o.status),
+                "total_usd": o.total_usd,
+                "created_at": o.created_at.isoformat() if o.created_at else None,
+            }
+            for o in orders
+        ],
+        "recent_messages": [
+            {"role": m.role, "text": (m.text or "")[:300]} for m in last_msgs
+        ],
+    }
+
+
+# ---------- Admin panel queries ----------
+
+def list_all_orders(db: Session, status: str = "", limit: int = 100) -> list[dict]:
+    q = db.query(Order).order_by(Order.id.desc())
+    if status:
+        q = q.filter(Order.status == status)
+    rows = q.limit(limit).all()
+    return [
+        {
+            "id": o.id,
+            "order_code": o.order_code,
+            "customer_name": o.customer_name,
+            "phone": o.phone,
+            "city": o.city,
+            "notes": o.notes or "",
+            "total_usd": o.total_usd,
+            "status": o.status,
+            "status_ar": ORDER_STATUS_AR.get(o.status, o.status),
+            "item_count": len(o.items),
+            "created_at": o.created_at.isoformat() if o.created_at else None,
+            "items": [
+                {"sku": it.sku, "name": it.product_name, "qty": it.qty, "unit_price_usd": it.unit_price_usd}
+                for it in o.items
+            ],
+        }
+        for o in rows
+    ]
+
+
+def list_all_products(db: Session) -> list[dict]:
+    rows = db.query(Product).order_by(Product.category.asc(), Product.name.asc()).all()
+    return [serialize_product(p) for p in rows]
+
+
+def update_product_price_stock(db: Session, sku: str, price_usd: float | None = None, stock_qty: int | None = None) -> dict:
+    p = db.query(Product).filter(Product.sku.ilike(sku.strip())).first()
+    if not p:
+        return {"ok": False, "error": "المنتج غير موجود."}
+    if price_usd is not None:
+        if price_usd < 0:
+            return {"ok": False, "error": "السعر لا يمكن أن يكون سالباً."}
+        p.price_usd = round(price_usd, 2)
+    if stock_qty is not None:
+        if stock_qty < 0:
+            return {"ok": False, "error": "الكمية لا يمكن أن تكون سالبة."}
+        p.stock_qty = stock_qty
+    db.commit()
+    return {"ok": True, "product": serialize_product(p)}
+
+
+def get_dashboard_stats(db: Session) -> dict:
+    total_orders = db.query(Order).count()
+    revenue_rows = db.query(Order).filter(Order.status != "cancelled").all()
+    revenue = round(sum(o.total_usd for o in revenue_rows), 2)
+    open_orders = db.query(Order).filter(Order.status.in_(["new", "confirmed", "shipped"])).count()
+    feedback_rows = db.query(OrderFeedback).all()
+    avg_rating = (
+        round(sum(f.rating for f in feedback_rows) / len(feedback_rows), 2) if feedback_rows else None
+    )
+    low_stock = (
+        db.query(Product)
+        .filter(Product.is_active.is_(True), Product.stock_qty.between(1, 3))
+        .count()
+    )
+    out_of_stock = (
+        db.query(Product)
+        .filter(Product.is_active.is_(True), Product.stock_qty <= 0)
+        .count()
+    )
+    return {
+        "total_orders": total_orders,
+        "revenue_usd": revenue,
+        "open_orders": open_orders,
+        "products_count": db.query(Product).filter(Product.is_active.is_(True)).count(),
+        "customers_count": db.query(Customer).count(),
+        "avg_rating": avg_rating,
+        "feedback_count": len(feedback_rows),
+        "low_stock_count": low_stock,
+        "out_of_stock_count": out_of_stock,
+        "open_escalations": db.query(Escalation).filter(Escalation.status == "open").count(),
+    }

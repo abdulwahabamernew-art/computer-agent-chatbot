@@ -103,6 +103,9 @@ class Order(Base):
     tracking_events: Mapped[list["OrderTrackingEvent"]] = relationship(
         back_populates="order", cascade="all, delete-orphan", order_by="OrderTrackingEvent.id"
     )
+    feedback: Mapped["OrderFeedback | None"] = relationship(
+        back_populates="order", uselist=False, cascade="all, delete-orphan"
+    )
 
 
 class OrderItem(Base):
@@ -130,6 +133,22 @@ class OrderTrackingEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     order: Mapped["Order"] = relationship(back_populates="tracking_events")
+
+
+class OrderFeedback(Base):
+    """Post-delivery customer satisfaction rating (1-5 stars), one per order."""
+
+    __tablename__ = "order_feedback"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), unique=True, index=True, nullable=False)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("customers.id"), index=True, nullable=False)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False)  # 1..5
+    comment: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    order: Mapped["Order"] = relationship(back_populates="feedback")
+    customer: Mapped["Customer"] = relationship()
 
 
 class MissedDemand(Base):

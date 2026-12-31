@@ -1,4 +1,4 @@
-﻿from dataclasses import dataclass, field
+from dataclasses import dataclass, field
 from google import genai
 from google.genai import types
 from sqlalchemy.orm import Session
@@ -196,11 +196,17 @@ class StoreAIAgent:
 
         def get_bundles() -> dict:
             """عرض الباقات الجاهزة (إنترنت منزلي، كاميرات محلات، تجميعة ألعاب، باقة طالب) مع الإجمالي."""
-            return store_tools.get_bundles(db)
+            res = store_tools.get_bundles(db)
+            for bundle in res.get("bundles", []):
+                _track_products(bundle.get("items", []))
+            return res
 
         def get_offers() -> dict:
             """عرض عروض اليوم: المنتجات قاربة النفاد والأكثر طلباً."""
-            return store_tools.get_offers(db)
+            res = store_tools.get_offers(db)
+            _track_products(res.get("low_stock") or [])
+            _track_products(res.get("best_sellers") or [])
+            return res
         def escalate_to_human(reason: str, summary: str = "") -> dict:
             """تحويل المحادثة إلى موظف بشري (للشكاوى، الضمان، طلبات الجملة B2B، أو طلب العميل الصريح)."""
             res = store_tools.create_escalation(db, customer, reason, summary)

@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.ext import (
@@ -13,6 +13,7 @@ from telegram.ext import (
 from app.ai.agent import agent, clear_conversation_history
 from app.config import settings
 from app.db.database import SessionLocal
+from app.db.models import Customer, Order
 from app.services import store_tools
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,111 @@ def _format_offers(data: dict) -> str:
         for p in data["best_sellers"]:
             lines.append(f"• {p['name']} — ${p['price_usd']}")
     return "\n".join(lines)
+
+
+# ---------- P0: customer order notifications, invoice, CSAT, admin summary ----------
+
+ORDER_STATUS_EMOJI = {
+    "new": "🆕",
+    "confirmed": "✅",
+    "shipped": "🚚",
+    "delivered": "📬",
+    "cancelled": "❌",
+}
+
+ORDER_STATUS_CUSTOMER_TEXT = {
+    "new": "استلمنا طلبك بنجاح، وسنبدأ بتجهيزه بعد مراجعته.",
+    "confirmed": "تم تأكيد طلبك وهو الآن قيد التجهيز.",
+    "shipped": "تم شحن طلبك وهو في الطريق إليك الآن.",
+    "delivered": "تم توصيل طلبك بنجاح. شكراً لثقتك بمتجر عالم الحاسوب!",
+    "cancelled": "تم إلغاء طلبك. إذا كان هذا خطأ، تواصل معنا وسنساعدك.",
+}
+
+
+def _format_order_invoice(order: dict) -> str:
+    """Professional order receipt sent to the customer right after checkout."""
+    lines = [
+        f"🧾 **تم إنشاء طلبك بنجاح!**",
+        "",
+        f"🔢 رقم الطلب: **{order['order_code']}**",
+        f"👤 الاسم: {order['customer_name']}",
+        f"📞 الهاتف: {order['phone']}",
+        f"🏙 المدينة: {order['city']}",
+        "",
+        "🧩 **محتويات الطلب:**",
+    ]
+    for it in order["items"]:
+        lines.append(
+            f"• {it['name']} ({it['sku']}) × {it['qty']} = ${round(it['qty'] * it['unit_price_usd'], 2)}"
+        )
+    lines.append(f"\n💰 **الإجمالي:** ${order['total_usd']}")
+    lines.append("📌 **الحالة:** جديد - بانتظار التأكيد")
+    lines.append("\nسنعلمك فور تأكيد الطلب وشحنه. لتتبع طلبك لاحقاً أرسل:")
+    lines.append(f"`/orders {order['order_code']}`")
+    return "\n".join(lines)
+
+
+def _feedback_keyboard(order_code: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("⭐", callback_data=f"rate:{order_code}:1"),
+            InlineKeyboardButton("⭐⭐", callback_data=f"rate:{order_code}:2"),
+            InlineKeyboardButton("⭐⭐⭐", callback_data=f"rate:{order_code}:3"),
+            InlineKeyboardButton("⭐⭐⭐⭐", callback_data=f"rate:{order_code}:4"),
+            InlineKeyboardButton("⭐⭐⭐⭐⭐", callback_data=f"rate:{order_code}:5"),
+        ]
+    ])
+
+
+def _format_customer_summary_for_admin(summary: dict) -> str:
+    lines = [
+        f"👤 **ملخص العميل**",
+        f"الاسم: {summary['full_name'] or '-'} (@{summary['username']})",
+        f"الهاتف: {summary['phone'] or '-'} | المدينة: {summary['city'] or '-'}",
+        f"📦 طلبات سابقة (آخر {summary['orders_count']}): مجموع ${summary['total_spent_usd']}",
+    ]
+    for o in summary["orders"]:
+        lines.append(f"• {o['order_code']} — {o['status_ar']} (${o['total_usd']})")
+    if summary["recent_messages"]:
+        lines.append("\n💬 آخر رسائل المحادثة:")
+        for m in summary["recent_messages"]:
+            who = "العميل" if m["role"] == "user" else "البوت"
+            lines.append(f"[{who}] {m['text'][:150]}")
+    return "\n".join(lines)
+
+
+async def send_customer_status_message(bot, order_code: str, new_status: str) -> None:
+    """Send the customer a Telegram message when their order status changes (P0-1).
+
+    Shared by the Telegram admin buttons and the web admin panel.
+    """
+    with SessionLocal() as db:
+        order = db.query(Order).filter(Order.order_code == order_code).first()
+        if not order:
+            return
+        cust = db.query(Customer).filter(Customer.id == order.customer_id).first()
+        if not cust:
+            return
+        chat_id = cust.telegram_user_id
+        total = order.total_usd
+    emoji = ORDER_STATUS_EMOJI.get(new_status, "📦")
+    status_ar = store_tools.ORDER_STATUS_AR.get(new_status, new_status)
+    text = (
+        f"{emoji} **تحديث طلبك {order_code}**\n\n"
+        f"الحالة: **{status_ar}**\n"
+        f"{ORDER_STATUS_CUSTOMER_TEXT.get(new_status, '')}\n\n"
+        f"💰 الإجمالي: ${total}\n"
+        f"لتتبع طلبك أرسل: `/orders {order_code}`"
+    )
+    try:
+        markup = _feedback_keyboard(order_code) if new_status == "delivered" else None
+        await bot.send_message(chat_id=chat_id, text=text, parse_mode="Markdown", reply_markup=markup)
+    except Exception as exc:
+        logger.warning("Failed to notify customer %s about order %s: %s", chat_id, order_code, exc)
+
+
+async def _notify_customer_order_status(context: ContextTypes.DEFAULT_TYPE, order_code: str, new_status: str) -> None:
+    await send_customer_status_message(context.bot, order_code, new_status)
 
 def _category_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
@@ -336,6 +442,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
         elif data == "action:human":
             esc = store_tools.create_escalation(db, customer, "طلب العميل التحدث مع موظف عبر الزر")
+            summary = store_tools.get_customer_summary(db, customer)
             await query.message.reply_text(
                 "👨‍💼 تم تحويل محادثتك إلى فريق المبيعات والدعم الفني. سيتواصل معك موظف في أقرب وقت.\n"
                 "(لإعادة تفعيل المساعد الذكي لاحقًا، أرسل /resume)"
@@ -345,7 +452,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 f"🚨 طلب تواصل بشري #{esc['escalation_id']}\n"
                 f"العميل: {customer.full_name} (@{customer.username})\n"
                 f"ID: {customer.telegram_user_id}",
+                reply_markup=None,
             )
+            await _notify_admin(context, _format_customer_summary_for_admin(summary))
 
         elif data.startswith("ord:"):
             # Admin order status button: ord:ORDER_CODE:STATUS
@@ -354,7 +463,28 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 _, order_code, new_status = parts
                 res = store_tools.update_order_status(db, order_code, new_status)
                 if res.get("ok"):
+                    if not res.get("unchanged"):
+                        await _notify_customer_order_status(context, order_code, new_status)
                     await query.message.reply_text(f"✅ تم تحديث حالة الطلب `{order_code}` إلى: **{new_status}**", parse_mode="Markdown")
+                else:
+                    await query.message.reply_text(f"⚠️ {res.get('error')}")
+
+        elif data.startswith("rate:"):
+            # Post-delivery CSAT: rate:ORDER_CODE:STARS
+            parts = data.split(":")
+            if len(parts) == 3:
+                _, order_code, stars = parts
+                res = store_tools.submit_order_feedback(db, customer, order_code, int(stars))
+                if res.get("ok"):
+                    thanks = "شكراً جزيلاً لتقييمك! 🌟 رأيك يهمنا وسنعمل على خدمتك دائماً بشكل أفضل."
+                    if int(stars) <= 2:
+                        thanks += "\nنأسف لأن التجربة لم تكن مثالية. سيتواصل معك فريقنا لمعرفة ملاحظاتك وتحسين الخدمة."
+                    await query.message.reply_text(f"✅ {thanks}", parse_mode="Markdown")
+                    await _notify_admin(
+                        context,
+                        f"⭐ تقييم جديد للطلب {order_code}: {stars}/5\n"
+                        f"العميل: {customer.full_name} (@{customer.username})",
+                    )
                 else:
                     await query.message.reply_text(f"⚠️ {res.get('error')}")
 
@@ -370,6 +500,8 @@ async def _send_agent_reply(
 
     if reply.created_order:
         o = reply.created_order
+        # P0-3: professional invoice/receipt for the customer right after checkout
+        await update.message.reply_text(_format_order_invoice(o), parse_mode="Markdown")
         items_txt = "\n".join(
             f"  • {it['name']} ({it['sku']}) × {it['qty']}" for it in o["items"]
         )
@@ -394,6 +526,8 @@ async def _send_agent_reply(
 
     if reply.escalated:
         e = reply.escalated
+        with SessionLocal() as db:
+            summary = store_tools.get_customer_summary(db, customer)
         await _notify_admin(
             context,
             f"🚨 تحويل لموظف بشري #{e['escalation_id']}\n"
@@ -402,6 +536,8 @@ async def _send_agent_reply(
             f"السبب: {e['reason']}\n"
             f"الملخص: {e['summary']}",
         )
+        # P0-4: full customer context so the human starts where the bot stopped
+        await _notify_admin(context, _format_customer_summary_for_admin(summary))
 
 
 async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

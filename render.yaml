@@ -17,6 +17,10 @@ services:
         sync: false
       - key: ADMIN_CHAT_ID
         sync: false
+      - key: ADMIN_PANEL_USERNAME
+        sync: false
+      - key: ADMIN_PANEL_PASSWORD
+        sync: false
       - key: WEBHOOK_SECRET
         sync: false
       - key: PUBLIC_WEBHOOK_URL

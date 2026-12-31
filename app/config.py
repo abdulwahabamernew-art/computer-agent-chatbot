@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     webhook_secret: str = ""
     public_webhook_url: str = ""
 
+    # Web admin panel (/admin) — protected by HTTP Basic auth.
+    # If the password is empty, the panel stays disabled (returns 503).
+    admin_panel_username: str = "admin"
+    admin_panel_password: str = ""
+
     database_url: str = "sqlite:///./data/store.db"
 
     store_name: str = "عالم الحاسوب"
