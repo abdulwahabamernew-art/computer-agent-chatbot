@@ -484,6 +484,9 @@ InlineKeyboardButton("🏆 الأكثر مبيعاً", callback_data="action:bes
         ],
         [
             InlineKeyboardButton("🧭 ساعدني أختار جهاز", callback_data="wiz:start"),
+            InlineKeyboardButton("❓ أسئلة شائعة", callback_data="faq:menu"),
+        ],
+        [
             InlineKeyboardButton("👨‍💼 تواصل مع موظف", callback_data="action:human"),
         ],
     ])
@@ -521,25 +524,85 @@ async def _notify_admin(context: ContextTypes.DEFAULT_TYPE, text: str, reply_mar
         logger.warning("Failed to send admin notification: %s", exc)
 
 
+def _faq_keyboard() -> InlineKeyboardMarkup:
+    return _append_menu_row(InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🛡 الضمان", callback_data="faq:warranty"),
+            InlineKeyboardButton("🚚 التوصيل", callback_data="faq:shipping"),
+        ],
+        [
+            InlineKeyboardButton("💳 الدفع", callback_data="faq:payment"),
+            InlineKeyboardButton("🔁 الاستبدال", callback_data="faq:returns"),
+        ],
+        [
+            InlineKeyboardButton("🏢 طلبات الشركات", callback_data="faq:b2b"),
+        ],
+    ]))
+
+
+async def cmd_faq(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.effective_message.reply_text(
+        "❓ **الأسئلة الشائعة والسياسات**\n\nاختر الموضوع لعرض السياسة الرسمية فوراً:",
+        parse_mode="Markdown",
+        reply_markup=_faq_keyboard(),
+    )
+
+
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
+    reminder_lines: list[str] = []
+    quick_buttons: list[list[InlineKeyboardButton]] = []
     with SessionLocal() as db:
-        store_tools.get_or_create_customer(db, str(user.id), user.full_name or "", user.username or "")
+        customer = store_tools.get_or_create_customer(db, str(user.id), user.full_name or "", user.username or "")
+        cart = store_tools.view_cart(db, customer)
+        orders_res = store_tools.list_customer_orders(db, customer, limit=3)
+
+        if cart.get("items"):
+            reminder_lines.append(
+                f"🛒 لديك **{len(cart['items'])}** منتج في سلتك بإجمالي **{_fmt_price(cart['subtotal_usd'])}**."
+            )
+            quick_buttons.append([InlineKeyboardButton("🛒 إكمال سلتي", callback_data="action:cart")])
+
+        open_orders = [
+            o for o in orders_res.get("orders", [])
+            if o.get("status") in ("new", "confirmed", "shipped")
+        ]
+        if open_orders:
+            latest = open_orders[0]
+            reminder_lines.append(
+                f"📦 آخر طلب مفتوح: **`{latest['order_code']}`** — {latest['status_label']}"
+            )
+            quick_buttons.append([
+                InlineKeyboardButton(f"📍 تتبع {latest['order_code']}", callback_data=f"track:{latest['order_code']}")
+            ])
 
     welcome = (
         f"أهلًا بك في **{settings.store_name}**! 💻🌐\n\n"
         "يمكنني مساعدتك في:\n"
         "• البحث عن لابتوبات، قطع تجميع، شبكات، شاشات وإكسسوارات.\n"
-        "• ترشيح جهاز أو باقة حسب **استخدامك وميزانيتك**.\n"
+        "• ترشيح جهاز أو باقة حسب **استخدامك وميزانيتك** (أو عبر `/wizard`).\n"
         "• **فحص التوافق** بين القطع (CPU / Motherboard / RAM / PSU / PoE).\n"
         "• إضافة المنتجات للسلة وتأكيد طلبك مباشرة.\n\n"
-"🏆 الأكثر مبيعاً هذا الموسم: راوترات TP-Link وكاميرات Dahua ولابتوبات الدراسة.\n"
+        "🏆 الأكثر مبيعاً هذا الموسم: راوترات TP-Link وكاميرات Dahua ولابتوبات الدراسة.\n"
         "🎁 جرّب الباقات الجاهزة: إنترنت منزلي، كاميرات محلات، تجميعة ألعاب، باقة الطالب.\n\n"
         "👇 استخدم **التبويبات السفلية الثابتة** أسفل الشاشة للتنقل بين الأقسام بنقرة واحدة،\n"
         "أو اكتب سؤالك مباشرة — أفهم اللهجات العربية والمصطلحات التقنية.\n"
         "مثال: «أريد لابتوب للبرمجة بميزانية 800$» أو «أضف باقة الإنترنت المنزلي»"
     )
+    if reminder_lines:
+        welcome = "👋 **أهلاً بعودتك!**\n" + "\n".join(reminder_lines) + "\n\n" + welcome
+
     await update.message.reply_text(welcome, reply_markup=_tabs_keyboard(), parse_mode="Markdown")
+    if quick_buttons:
+        quick_buttons.append([
+            InlineKeyboardButton("🧭 ساعدني أختار جهاز", callback_data="wiz:start"),
+            InlineKeyboardButton("❓ أسئلة شائعة", callback_data="faq:menu"),
+        ])
+        await update.message.reply_text(
+            "⚡ **وصول سريع:**",
+            parse_mode="Markdown",
+            reply_markup=_append_menu_row(InlineKeyboardMarkup(quick_buttons)),
+        )
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -741,6 +804,37 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     context,
                     "⚠️ تنبيه مخزون بعد الطلب " + res["order_code"] + ":\n" + "\n".join(alert_lines),
                 )
+            return
+
+        if data == "faq:menu":
+            await query.message.reply_text(
+                "❓ **الأسئلة الشائعة والسياسات**\n\nاختر الموضوع لعرض السياسة الرسمية فوراً:",
+                parse_mode="Markdown",
+                reply_markup=_faq_keyboard(),
+            )
+            return
+
+        if data.startswith("faq:"):
+            topic = data.split(":", 1)[1]
+            policies = store_tools.get_policy(db, topic)
+            if not policies:
+                await query.message.reply_text(
+                    "لا توجد تفاصيل مسجّلة لهذا الموضوع حالياً.",
+                    reply_markup=_faq_keyboard(),
+                )
+                return
+            p = policies[0]
+            kb = _append_menu_row(InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("🔙 كل الأسئلة الشائعة", callback_data="faq:menu"),
+                    InlineKeyboardButton("👨‍💼 موظف بشري", callback_data="action:human"),
+                ]
+            ]))
+            await query.message.reply_text(
+                f"📌 **{p['title']}**\n\n{p['content']}",
+                parse_mode="Markdown",
+                reply_markup=kb,
+            )
             return
 
         if data == "wiz:start":
@@ -1640,6 +1734,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("export", cmd_export))
     app.add_handler(CommandHandler("stats", cmd_stats))
     app.add_handler(CommandHandler("wizard", cmd_wizard))
+    app.add_handler(CommandHandler("faq", cmd_faq))
     app.add_handler(CommandHandler("tabs", cmd_tabs))
     app.add_handler(CallbackQueryHandler(handle_inventory_import_callback, pattern=r"^inventory_import:[a-f0-9]{32}:(confirm|cancel)$"))
     app.add_handler(CallbackQueryHandler(handle_callback))
