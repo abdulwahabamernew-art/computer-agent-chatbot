@@ -64,11 +64,15 @@ python run_polling.py
 | `GEMINI_API_KEY` | مفتاح Google Gemini |
 | `GEMINI_MODEL` | افتراضيًا `gemini-2.5-flash` |
 | `WEBHOOK_SECRET` | سرّية التحقق من طلبات Webhook |
-| `PUBLIC_WEBHOOK_URL` | رابط الخدمة العام (مثل `https://computer-agent-chatbot.onrender.com`) |
+| `WEBHOOK_URL` | رابط HTTPS الأساسي للخدمة (مثل `https://computer-agent-chatbot.onrender.com`) دون `/webhook`. عند ضبطه يُسجَّل Telegram على `{WEBHOOK_URL}/webhook`؛ وعند غيابه يستخدم التطبيق Polling للتطوير المحلي. |
 | `PYTHON_VERSION` | `3.12.0` |
 | `ADMIN_CHAT_ID` | اختياري — معرّف مجموعة الإدارة لتلقّي الطلبات والتصعيدات وتنبيهات المخزون |
 | `ADMIN_PANEL_USERNAME` / `ADMIN_PANEL_PASSWORD` | لتفعيل لوحة `/admin` (تبقى معطلة إن تركت كلمة السر فارغة) |
 | `USD_TO_YER_RATE` | اختياري — سعر صرف الدولار بالريال اليمني لعرض العملة المزدوجة (الافتراضي `0` = دولار فقط) |
 | `STORE_NAME` | اسم المتجر (الافتراضي `عالم الحاسوب`) |
+
+### مسارات الخدمة
+- `GET /health` — فحص جاهزية الخدمة، ويرجع `{"status":"ok"}`.
+- `POST /webhook` — يستقبل تحديثات Telegram ويمررها إلى البوت. عند ضبط `WEBHOOK_SECRET`، يجب أن تتضمن الطلبات ترويسة Telegram السرية الصحيحة؛ وإلا يرفض التطبيق الطلب.
 
 > **ملاحظة:** استخدم دائمًا `psycopg[binary]` وPython 3.12، ولا ترفع ملفات `.env` أو `.env.render` أو `.venv`.
