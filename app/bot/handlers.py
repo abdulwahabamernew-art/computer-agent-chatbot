@@ -25,6 +25,7 @@ from telegram.ext import (
     filters,
 )
 from openpyxl import Workbook
+from openpyxl.worksheet.datavalidation import DataValidation
 from sqlalchemy import func, or_
 
 from app.ai.agent import agent, clear_conversation_history
@@ -36,9 +37,10 @@ from app.services.inventory_sync import (
     MAX_FILE_BYTES,
     TEMPLATE_COLUMNS,
     InventoryImportError,
-    import_products,
+    import_products_with_batch,
     parse_inventory_file,
-    preview_inventory_import,
+    preview_inventory_details,
+    undo_import_batch,
 )
 
 logger = logging.getLogger(__name__)
@@ -1693,11 +1695,26 @@ def _build_inventory_template() -> BytesIO:
     products.freeze_panes = "A2"
     products.auto_filter.ref = products.dimensions
 
+    # Dropdown data validation to prevent typos in category and is_active
+    cat_dv = DataValidation(
+        type="list",
+        formula1='"Laptops,Components,Monitors,Networking,Cameras,Cable,Accessories"',
+        allow_blank=True,
+    )
+    products.add_data_validation(cat_dv)
+    cat_dv.add("D2:D2000")
+
+    active_dv = DataValidation(type="list", formula1='"true,false"', allow_blank=True)
+    products.add_data_validation(active_dv)
+    active_dv.add("K2:K2000")
+
     instructions = workbook.create_sheet("instructions")
     instructions.append(["ملاحظات تعبئة الملف"])
-    instructions.append(["الأعمدة المطلوبة: sku, name, brand, category, price_usd, stock_qty"])
+    instructions.append(["للمنتجات الجديدة — الأعمدة المطلوبة: sku, name, brand, category, price_usd, stock_qty"])
+    instructions.append(["للمنتجات الموجودة مسبقاً — التحديث الجزئي مدعوم! يكفي عمود sku مع الأعمدة المراد تعديلها فقط (مثل price_usd أو stock_qty)."])
     instructions.append(["السعر بالدولار فقط، والكمية رقم صحيح غير سالب."])
     instructions.append(["الأعمدة الاختيارية الفارغة لا تمسح القيم الحالية للمنتج."])
+    instructions.append(["عمودا category و is_active يحتويان على قائمة منسدلة لتجنّب الأخطاء الإملائية."])
     instructions.append(["استخدم SKU ثابتًا وفريدًا لكل منتج؛ لا تغيّره بين الملفات."])
     instructions.append(["اترك specs_json فارغًا أو أدخل كائن JSON صالحًا مثل {\"ram\": \"16GB\"}."])
 
@@ -1902,13 +1919,24 @@ async def handle_inventory_document(update: Update, context: ContextTypes.DEFAUL
         telegram_file = await context.bot.get_file(document.file_id)
         content = bytes(await telegram_file.download_as_bytearray())
         rows = parse_inventory_file(filename, content)
-        added, updated = preview_inventory_import(rows)
+        details = preview_inventory_details(rows)
     except InventoryImportError as exc:
         await message.reply_text(str(exc))
         return
     except Exception:
         logger.exception("Failed to read administrator inventory file.")
         await message.reply_text("تعذرت قراءة الملف أو الاتصال بقاعدة البيانات. لم يتم تغيير أي منتج؛ حاول مرة أخرى.")
+        return
+
+    added = details["added"]
+    updated = details["updated"]
+    unchanged = details["unchanged"]
+    if added == 0 and updated == 0:
+        await message.reply_text(
+            f"📄 الملف: {filename[:100]}\n"
+            f"عدد الصفوف: {len(rows)}\n"
+            "✅ جميع القيم مطابقة لقاعدة البيانات الحالية — لا توجد أي تغييرات لتطبيقها."
+        )
         return
 
     request_id = uuid4().hex
@@ -1924,21 +1952,25 @@ async def handle_inventory_document(update: Update, context: ContextTypes.DEFAUL
             InlineKeyboardButton("إلغاء", callback_data=f"inventory_import:{request_id}:cancel"),
         ]
     ])
-    sample_lines = [
-        f"• {row['sku']} — {row['name'].replace(chr(10), ' ')[:60]} | ${row['price_usd']:g} | كمية: {row['stock_qty']}"
-        for row in rows[:5]
+    lines = [
+        f"📄 معاينة الملف: {filename[:100]}",
+        f"الصفوف: {len(rows)} | جديد: {added} | سيتم تحديثه: {updated} | بدون تغيير: {unchanged}",
     ]
-    sample = "\n".join(sample_lines)
-    if len(rows) > 5:
-        sample += f"\n… و{len(rows) - 5} منتجات أخرى"
-    await message.reply_text(
-        f"معاينة الملف: {filename[:100]}\n"
-        f"عدد المنتجات: {len(rows)}\n"
-        f"جديد: {added} | سيتم تحديثه: {updated}\n\n"
-        f"أول المنتجات:\n{sample}\n\n"
-        "لم تُحفظ أي تغييرات بعد. راجع الملف ثم أكّد الاستيراد.",
-        reply_markup=keyboard,
-    )
+    if details["warnings"]:
+        lines.append("\n🚨 تحذيرات مهمة:")
+        lines.extend(details["warnings"])
+        if details["total_warnings"] > len(details["warnings"]):
+            lines.append(f"… و{details['total_warnings'] - len(details['warnings'])} تحذيرات أخرى")
+    if details["new_samples"]:
+        lines.append("\n🆕 أمثلة المنتجات الجديدة:")
+        lines.extend(details["new_samples"])
+    if details["diffs"]:
+        lines.append("\n✏️ الفروقات الفعلية:")
+        lines.extend(details["diffs"])
+        if updated > len(details["diffs"]):
+            lines.append(f"… و{updated - len(details['diffs'])} تعديلات أخرى")
+    lines.append("\nلم تُحفظ أي تغييرات بعد. راجع الفروقات ثم أكّد الاستيراد.")
+    await message.reply_text("\n".join(lines)[:4000], reply_markup=keyboard)
 
 
 async def handle_inventory_import_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1969,7 +2001,12 @@ async def handle_inventory_import_callback(update: Update, context: ContextTypes
         return
 
     try:
-        added, updated = import_products(pending["rows"])
+        res = import_products_with_batch(pending["rows"], filename=pending.get("filename", ""))
+        added, updated, batch_id = res["added"], res["updated"], res["batch_id"]
+    except InventoryImportError as exc:
+        context.user_data.pop("pending_inventory_import", None)
+        await query.edit_message_text(str(exc))
+        return
     except Exception:
         context.user_data.pop("pending_inventory_import", None)
         logger.exception("Administrator inventory import failed.")
@@ -1977,12 +2014,53 @@ async def handle_inventory_import_callback(update: Update, context: ContextTypes
         return
 
     context.user_data.pop("pending_inventory_import", None)
+    undo_kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("↩️ تراجع عن هذه الدفعة", callback_data=f"inventory_undo:{batch_id}")]
+    ])
     await query.edit_message_text(
-        f"اكتمل تحديث قاعدة البيانات بنجاح.\n"
+        f"✅ اكتمل تحديث قاعدة البيانات بنجاح (دفعة #{batch_id}).\n"
         f"منتجات جديدة: {added}\n"
         f"منتجات محدّثة: {updated}\n"
-        f"الإجمالي: {added + updated}"
+        f"الإجمالي: {added + updated}\n\n"
+        "💡 يمكنك التراجع فوراً بالزر أدناه أو لاحقاً عبر الأمر /undo.",
+        reply_markup=undo_kb,
     )
+
+
+def _format_undo_result(res: dict) -> str:
+    if not res.get("ok"):
+        return f"⚠️ {res.get('error')}"
+    extra = f"\n• منتجات أُخفيت (مرتبطة بطلبات): {res['deactivated']}" if res.get("deactivated") else ""
+    return (
+        f"↩️ تم التراجع عن الدفعة #{res['batch_id']} ({res.get('filename') or 'ملف'}):\n"
+        f"• منتجات أُعيدت لقيمتها السابقة: {res['restored']}\n"
+        f"• منتجات جديدة حُذفت: {res['removed']}{extra}"
+    )
+
+
+async def cmd_undo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    res = undo_import_batch()
+    await update.effective_message.reply_text(_format_undo_result(res))
+
+
+async def handle_inventory_undo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if query is None:
+        return
+    if not _is_inventory_admin(update):
+        await query.answer("هذا الإجراء متاح للمدير فقط.", show_alert=True)
+        return
+    await query.answer()
+    try:
+        batch_id = int((query.data or "").split(":", 1)[1])
+    except (IndexError, ValueError):
+        await query.edit_message_text("معرّف الدفعة غير صالح.")
+        return
+    res = undo_import_batch(batch_id)
+    await query.edit_message_text(_format_undo_result(res))
 
 
 async def cmd_tabs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2014,10 +2092,12 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("stock", cmd_stock))
     app.add_handler(CommandHandler("pending", cmd_pending))
     app.add_handler(CommandHandler("missed", cmd_missed))
+    app.add_handler(CommandHandler("undo", cmd_undo))
     app.add_handler(CommandHandler("wizard", cmd_wizard))
     app.add_handler(CommandHandler("faq", cmd_faq))
     app.add_handler(CommandHandler("tabs", cmd_tabs))
     app.add_handler(CallbackQueryHandler(handle_inventory_import_callback, pattern=r"^inventory_import:[a-f0-9]{32}:(confirm|cancel)$"))
+    app.add_handler(CallbackQueryHandler(handle_inventory_undo_callback, pattern=r"^inventory_undo:\d+$"))
     app.add_handler(CallbackQueryHandler(handle_callback))
     app.add_handler(MessageHandler(filters.Document.ALL, handle_inventory_document))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice_message))

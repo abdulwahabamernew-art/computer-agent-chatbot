@@ -76,11 +76,9 @@ def _canonical_headers(raw_headers: list[Any]) -> dict[str, int]:
             if field in mapped:
                 raise InventoryImportError(f"يوجد أكثر من عمود يمثّل الحقل {field}.")
             mapped[field] = index
-    missing = [field for field in REQUIRED_FIELDS if field not in mapped]
-    if missing:
+    if "sku" not in mapped:
         raise InventoryImportError(
-            "الأعمدة المطلوبة غير موجودة: " + ", ".join(missing)
-            + ". استخدم الأمر /template للحصول على ملف نموذجي."
+            "العمود المطلوب sku غير موجود. استخدم الأمر /template للحصول على ملف نموذجي."
         )
     return mapped
 
@@ -185,18 +183,25 @@ def parse_inventory_file(filename: str, content: bytes) -> list[dict[str, Any]]:
         row: dict[str, Any] = {}
         try:
             row["sku"] = _text(_cell(raw_row, columns.get("sku")), "sku", row_number, True)
-            row["name"] = _text(_cell(raw_row, columns.get("name")), "name", row_number, True)
-            row["brand"] = _text(_cell(raw_row, columns.get("brand")), "brand", row_number, True)
-            row["category"] = _text(_cell(raw_row, columns.get("category")), "category", row_number, True)
-            row["price_usd"] = float(Decimal(str(_cell(raw_row, columns.get("price_usd"))).strip()))
-            if not math.isfinite(row["price_usd"]) or row["price_usd"] < 0:
-                raise ValueError("price_usd يجب أن يكون رقمًا غير سالب")
-            row["stock_qty"] = _nonnegative_int(_cell(raw_row, columns.get("stock_qty")), "stock_qty", row_number)
 
-            for field in ("subcategory", "description"):
-                value = _text(_cell(raw_row, columns.get(field)), field, row_number)
+            # Support partial updates for existing SKUs: any field present and
+            # non-empty is validated and added; missing fields are enforced for
+            # brand-new SKUs during preview/import.
+            for field in ("name", "brand", "category", "subcategory", "description"):
+                value = _text(_cell(raw_row, columns.get(field)), field, row_number, required=False)
                 if value is not None:
                     row[field] = value
+
+            raw_price = _cell(raw_row, columns.get("price_usd"))
+            if raw_price is not None and str(raw_price).strip() != "":
+                row["price_usd"] = float(Decimal(str(raw_price).strip()))
+                if not math.isfinite(row["price_usd"]) or row["price_usd"] < 0:
+                    raise ValueError("price_usd يجب أن يكون رقمًا غير سالب")
+
+            raw_stock = _cell(raw_row, columns.get("stock_qty"))
+            if raw_stock is not None and str(raw_stock).strip() != "":
+                row["stock_qty"] = _nonnegative_int(raw_stock, "stock_qty", row_number)
+
             warranty = _cell(raw_row, columns.get("warranty_months"))
             if warranty is not None and str(warranty).strip() != "":
                 row["warranty_months"] = _nonnegative_int(warranty, "warranty_months", row_number)
@@ -208,6 +213,9 @@ def parse_inventory_file(filename: str, content: bytes) -> list[dict[str, Any]]:
             active = _cell(raw_row, columns.get("is_active"))
             if active is not None and str(active).strip():
                 row["is_active"] = _parse_bool(active)
+
+            if len(row) == 1:
+                raise ValueError("الصف يحتوي على SKU فقط دون أي بيانات لتحديثها")
 
             sku = row["sku"]
             if sku in seen_skus:
@@ -227,7 +235,28 @@ def parse_inventory_file(filename: str, content: bytes) -> list[dict[str, Any]]:
     return parsed
 
 
-def preview_inventory_import(rows: list[dict[str, Any]]) -> tuple[int, int]:
+_DIFF_LABELS = {
+    "name": "الاسم",
+    "brand": "الماركة",
+    "category": "القسم",
+    "subcategory": "الفئة الفرعية",
+    "price_usd": "السعر",
+    "stock_qty": "الكمية",
+    "warranty_months": "الضمان",
+    "is_active": "الحالة",
+}
+
+
+def _fmt_diff_val(field: str, value: Any) -> str:
+    if field == "price_usd":
+        return f"${float(value):g}"
+    if field == "is_active":
+        return "نشط" if value else "معطّل"
+    return str(value)[:35]
+
+
+def preview_inventory_details(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Validate new-product required fields and compute real field-level diffs."""
     from sqlalchemy import select
 
     from app.db.database import SessionLocal
@@ -235,19 +264,97 @@ def preview_inventory_import(rows: list[dict[str, Any]]) -> tuple[int, int]:
 
     skus = [row["sku"] for row in rows]
     with SessionLocal() as db:
-        existing = set(db.scalars(select(Product.sku).where(Product.sku.in_(skus))).all())
-    updates = sum(1 for sku in skus if sku in existing)
-    return len(rows) - updates, updates
+        existing = {
+            p.sku: p
+            for p in db.scalars(select(Product).where(Product.sku.in_(skus))).all()
+        }
+
+    added = 0
+    updated = 0
+    unchanged = 0
+    diffs: list[str] = []
+    warnings: list[str] = []
+    new_samples: list[str] = []
+    missing_errors: list[str] = []
+
+    for row in rows:
+        sku = row["sku"]
+        product = existing.get(sku)
+        if product is None:
+            missing = [f for f in REQUIRED_FIELDS if f not in row]
+            if missing:
+                missing_errors.append(f"{sku} (منتج جديد ينقصه: {', '.join(missing)})")
+                if len(missing_errors) >= 15:
+                    break
+                continue
+            added += 1
+            if row["price_usd"] == 0:
+                warnings.append(f"🔴 {sku}: منتج جديد بسعر $0")
+            if len(new_samples) < 5:
+                new_samples.append(f"+ {sku} — {row['name'][:38]} | ${row['price_usd']:g} | كمية: {row['stock_qty']}")
+        else:
+            changed_parts: list[str] = []
+            for field, new_val in row.items():
+                if field == "sku":
+                    continue
+                old_val = getattr(product, field)
+                if field == "price_usd":
+                    if abs(float(old_val) - float(new_val)) > 1e-6:
+                        changed_parts.append(f"السعر {_fmt_diff_val(field, old_val)} ← {_fmt_diff_val(field, new_val)}")
+                        if float(new_val) == 0:
+                            warnings.append(f"🔴 {sku}: السعر سيصبح $0 (كان ${float(old_val):g})")
+                        elif float(old_val) > 0:
+                            pct = abs(float(new_val) - float(old_val)) / float(old_val) * 100
+                            if pct >= 40:
+                                warnings.append(
+                                    f"⚠️ {sku}: تغير السعر بنسبة {pct:.0f}% (${float(old_val):g} ← ${float(new_val):g})"
+                                )
+                elif old_val != new_val:
+                    label = _DIFF_LABELS.get(field, field)
+                    if field in ("description", "specs_json"):
+                        changed_parts.append(f"تحديث {label}")
+                    else:
+                        changed_parts.append(f"{label} {_fmt_diff_val(field, old_val)} ← {_fmt_diff_val(field, new_val)}")
+            if changed_parts:
+                updated += 1
+                if len(diffs) < 8:
+                    diffs.append(f"• {sku}: " + " | ".join(changed_parts))
+            else:
+                unchanged += 1
+
+    if missing_errors:
+        raise InventoryImportError(
+            "تعذر قبول الملف — منتجات جديدة ينقصها أعمدة مطلوبة:\n"
+            + "\n".join(missing_errors)
+            + "\n(المنتجات الموجودة مسبقًا فقط تدعم التحديث الجزئي.)"
+        )
+
+    return {
+        "added": added,
+        "updated": updated,
+        "unchanged": unchanged,
+        "diffs": diffs,
+        "warnings": warnings[:5],
+        "total_warnings": len(warnings),
+        "new_samples": new_samples,
+    }
 
 
-def import_products(rows: list[dict[str, Any]]) -> tuple[int, int]:
-    """Apply a previously validated batch in one database transaction."""
+def preview_inventory_import(rows: list[dict[str, Any]]) -> tuple[int, int]:
+    details = preview_inventory_details(rows)
+    return details["added"], details["updated"]
+
+
+def import_products_with_batch(rows: list[dict[str, Any]], filename: str = "") -> dict[str, Any]:
+    """Apply a validated batch in one transaction and record an Undo snapshot."""
     from sqlalchemy import select
 
     from app.db.database import SessionLocal
-    from app.db.models import Product
+    from app.db.models import ImportBatch, Product
 
     added = updated = 0
+    created_skus: list[str] = []
+    previous: dict[str, dict[str, Any]] = {}
     skus = [row["sku"] for row in rows]
     try:
         with SessionLocal() as db:
@@ -257,17 +364,111 @@ def import_products(rows: list[dict[str, Any]]) -> tuple[int, int]:
                     for product in db.scalars(select(Product).where(Product.sku.in_(skus))).all()
                 }
                 for row in rows:
-                    product = products.get(row["sku"])
+                    sku = row["sku"]
+                    product = products.get(sku)
                     if product is None:
+                        missing = [f for f in REQUIRED_FIELDS if f not in row]
+                        if missing:
+                            raise InventoryImportError(f"منتج جديد {sku} ينقصه: {', '.join(missing)}")
                         product = Product(**row)
                         db.add(product)
-                        products[row["sku"]] = product
+                        products[sku] = product
+                        created_skus.append(sku)
                         added += 1
                     else:
+                        prev_fields: dict[str, Any] = {}
+                        changed = False
                         for field, value in row.items():
-                            setattr(product, field, value)
-                        updated += 1
-        return added, updated
+                            if field == "sku":
+                                continue
+                            old_val = getattr(product, field)
+                            if old_val != value:
+                                prev_fields[field] = old_val
+                                setattr(product, field, value)
+                                changed = True
+                        if changed:
+                            previous[sku] = prev_fields
+                            updated += 1
+                batch = ImportBatch(
+                    filename=(filename or "")[:200],
+                    added_count=added,
+                    updated_count=updated,
+                    snapshot_json={"created_skus": created_skus, "previous": previous},
+                    reverted=False,
+                )
+                db.add(batch)
+                db.flush()
+                batch_id = batch.id
+        return {"added": added, "updated": updated, "batch_id": batch_id}
     except Exception:
         logger.exception("Inventory import transaction failed; no batch changes were committed.")
         raise
+
+
+def import_products(rows: list[dict[str, Any]]) -> tuple[int, int]:
+    """Apply a previously validated batch in one database transaction."""
+    res = import_products_with_batch(rows)
+    return res["added"], res["updated"]
+
+
+def undo_import_batch(batch_id: int | None = None) -> dict[str, Any]:
+    """Revert an ImportBatch snapshot atomically (restores old values, deletes/hides new SKUs)."""
+    from sqlalchemy import select
+
+    from app.db.database import SessionLocal
+    from app.db.models import ImportBatch, OrderItem, Product
+
+    with SessionLocal() as db:
+        with db.begin():
+            if batch_id is not None:
+                batch = db.get(ImportBatch, batch_id)
+            else:
+                batch = db.scalars(
+                    select(ImportBatch)
+                    .where(ImportBatch.reverted.is_(False))
+                    .order_by(ImportBatch.id.desc())
+                    .limit(1)
+                ).first()
+            if batch is None:
+                return {"ok": False, "error": "لا توجد دفعة استيراد متاحة للتراجع عنها."}
+            if batch.reverted:
+                return {"ok": False, "error": f"تم التراجع عن الدفعة #{batch.id} مسبقاً."}
+
+            snap = batch.snapshot_json or {}
+            created_skus: list[str] = snap.get("created_skus") or []
+            previous: dict[str, dict[str, Any]] = snap.get("previous") or {}
+
+            restored = 0
+            for sku, fields in previous.items():
+                product = db.scalars(select(Product).where(Product.sku == sku)).first()
+                if product is None:
+                    continue
+                for field, old_val in fields.items():
+                    setattr(product, field, old_val)
+                restored += 1
+
+            removed = 0
+            deactivated = 0
+            for sku in created_skus:
+                product = db.scalars(select(Product).where(Product.sku == sku)).first()
+                if product is None:
+                    continue
+                has_order = db.scalars(
+                    select(OrderItem.id).where(OrderItem.sku == product.sku).limit(1)
+                ).first()
+                if has_order is not None:
+                    product.is_active = False
+                    deactivated += 1
+                else:
+                    db.delete(product)
+                    removed += 1
+
+            batch.reverted = True
+            return {
+                "ok": True,
+                "batch_id": batch.id,
+                "filename": batch.filename,
+                "restored": restored,
+                "removed": removed,
+                "deactivated": deactivated,
+            }
