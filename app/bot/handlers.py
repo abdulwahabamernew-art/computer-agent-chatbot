@@ -2062,7 +2062,7 @@ def _build_inventory_template() -> BytesIO:
 
     active_dv = DataValidation(type="list", formula1='"true,false"', allow_blank=True)
     products.add_data_validation(active_dv)
-    active_dv.add("K2:K2000")
+    active_dv.add("L2:L2000")
 
     instructions = workbook.create_sheet("instructions")
     instructions.append(["ملاحظات تعبئة الملف"])
@@ -2098,6 +2098,7 @@ def _build_inventory_export(products_list: list[Product]) -> BytesIO:
             int(p.warranty_months),
             p.description or "",
             specs_str,
+            p.image_url or "",
             "true" if p.is_active else "false",
         ])
     sheet.freeze_panes = "A2"

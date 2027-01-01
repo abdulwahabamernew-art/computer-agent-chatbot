@@ -28,6 +28,7 @@ TEMPLATE_COLUMNS = (
     "warranty_months",
     "description",
     "specs_json",
+    "image_url",
     "is_active",
 )
 OPTIONAL_FIELDS = set(TEMPLATE_COLUMNS) - set(REQUIRED_FIELDS)
@@ -37,6 +38,7 @@ FIELD_LIMITS = {
     "brand": 100,
     "category": 80,
     "subcategory": 80,
+    "image_url": 500,
 }
 
 _HEADER_ALIASES = {
@@ -50,6 +52,7 @@ _HEADER_ALIASES = {
     "warranty_months": {"warranty_months", "warranty", "الضمان بالأشهر", "مدة الضمان"},
     "description": {"description", "الوصف", "التفاصيل"},
     "specs_json": {"specs_json", "specifications_json", "المواصفات json"},
+    "image_url": {"image_url", "image", "photo_url", "رابط الصورة", "صورة المنتج", "صورة"},
     "is_active": {"is_active", "active", "نشط", "فعال"},
 }
 
@@ -192,6 +195,12 @@ def parse_inventory_file(filename: str, content: bytes) -> list[dict[str, Any]]:
                 if value is not None:
                     row[field] = value
 
+            img_val = _text(_cell(raw_row, columns.get("image_url")), "image_url", row_number, required=False)
+            if img_val is not None:
+                if not img_val.startswith(("https://", "http://")):
+                    raise ValueError("image_url يجب أن يبدأ بـ https:// أو http://")
+                row["image_url"] = img_val
+
             raw_price = _cell(raw_row, columns.get("price_usd"))
             if raw_price is not None and str(raw_price).strip() != "":
                 row["price_usd"] = float(Decimal(str(raw_price).strip()))
@@ -244,6 +253,7 @@ _DIFF_LABELS = {
     "stock_qty": "الكمية",
     "warranty_months": "الضمان",
     "is_active": "الحالة",
+    "image_url": "رابط الصورة",
 }
 
 
@@ -311,7 +321,7 @@ def preview_inventory_details(rows: list[dict[str, Any]]) -> dict[str, Any]:
                                 )
                 elif old_val != new_val:
                     label = _DIFF_LABELS.get(field, field)
-                    if field in ("description", "specs_json"):
+                    if field in ("description", "specs_json", "image_url"):
                         changed_parts.append(f"تحديث {label}")
                     else:
                         changed_parts.append(f"{label} {_fmt_diff_val(field, old_val)} ← {_fmt_diff_val(field, new_val)}")

@@ -240,12 +240,13 @@ def _build_full_backup_workbook(db) -> BytesIO:
     # 1. products
     ws_p = wb.active
     ws_p.title = "products"
-    ws_p.append(["sku", "name", "brand", "category", "price_usd", "stock_qty", "subcategory", "warranty_months", "description", "specs_json", "is_active"])
+    ws_p.append(["sku", "name", "brand", "category", "price_usd", "stock_qty", "subcategory", "warranty_months", "description", "specs_json", "image_url", "is_active"])
     for p in db.query(Product).order_by(Product.category.asc(), Product.sku.asc()).all():
         ws_p.append([
             p.sku, p.name, p.brand, p.category, float(p.price_usd), int(p.stock_qty),
             p.subcategory or "", int(p.warranty_months), p.description or "",
             json.dumps(p.specs_json, ensure_ascii=False) if p.specs_json else "",
+            p.image_url or "",
             "true" if p.is_active else "false",
         ])
     ws_p.freeze_panes = "A2"
@@ -475,6 +476,7 @@ async def admin_products(
     <input type="number" step="1" min="0" name="stock_qty" required value="5" placeholder="الكمية" style="width:90px">
     <input type="number" step="1" min="0" name="warranty_months" value="0" placeholder="الضمان (شهر - اختياري)" style="width:130px">
     <input type="text" name="description" placeholder="وصف مختصر (اختياري)" style="min-width:240px">
+    <input type="text" name="image_url" placeholder="رابط الصورة https://... (اختياري)" dir="ltr" style="min-width:240px">
     <button type="submit">إضافة المنتج</button>
   </form>
 </details>
@@ -503,13 +505,17 @@ async def admin_add_product(
     stock_qty: int = Form(...),
     warranty_months: int = Form(0),
     description: str = Form(""),
+    image_url: str = Form(""),
     username: str = Depends(require_admin),
 ):
+    img = image_url.strip()
+    if img and not img.startswith(("https://", "http://")):
+        return _redirect("/admin/products", error="رابط الصورة يجب أن يبدأ بـ https:// أو http://")
     with SessionLocal() as db:
         res = store_tools.create_product_admin(
             db, sku=sku, name=name, brand=brand, category=category,
             price_usd=price_usd, stock_qty=stock_qty,
-            warranty_months=warranty_months, description=description,
+            warranty_months=warranty_months, description=description, image_url=img,
         )
     if not res.get("ok"):
         return _redirect("/admin/products", error=res.get("error", "حدث خطأ"))
@@ -588,6 +594,8 @@ async def admin_edit_product_form(sku: str, request: Request, username: str = De
       <option value="0"{' selected' if not p.is_active else ''}>معطّل (مخفي)</option>
     </select></label>
   </div>
+  <label>رابط صورة المنتج (اختياري):<br><input type="text" name="image_url" dir="ltr" value="{html.escape(p.image_url or '')}" placeholder="https://example.com/product.jpg" style="width:100%;box-sizing:border-box"></label>
+  {f'<div><img src="{html.escape(p.image_url)}" alt="" style="max-height:140px;border-radius:10px;border:1px solid #e2e8f0"></div>' if p.image_url else ''}
   <label>الوصف:<br><textarea name="description">{html.escape(p.description or '')}</textarea></label>
   <label>المواصفات (JSON):<br><textarea name="specs_json" dir="ltr" style="font-family:monospace">{html.escape(specs_str)}</textarea></label>
   <div class="row-actions">
@@ -611,10 +619,14 @@ async def admin_edit_product_save(
     warranty_months: int = Form(0),
     is_active: int = Form(1),
     description: str = Form(""),
+    image_url: str = Form(""),
     specs_json: str = Form("{}"),
     username: str = Depends(require_admin),
 ):
     sku_norm = sku.strip().upper()
+    img = image_url.strip()
+    if img and not img.startswith(("https://", "http://")):
+        return _redirect(f"/admin/products/{sku_norm}/edit", error="رابط الصورة يجب أن يبدأ بـ https:// أو http://")
     try:
         specs = json.loads(specs_json.strip() or "{}")
         if not isinstance(specs, dict):
@@ -638,6 +650,7 @@ async def admin_edit_product_save(
         p.warranty_months = int(warranty_months)
         p.is_active = bool(is_active)
         p.description = description.strip()
+        p.image_url = img
         p.specs_json = specs
         db.commit()
     return _redirect("/admin/products", ok=f"تم حفظ التعديلات الكاملة للمنتج {sku_norm}")

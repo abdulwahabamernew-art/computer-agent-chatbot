@@ -31,6 +31,7 @@ def serialize_product(p: Product) -> dict:
         "warranty_months": p.warranty_months,
         "description": p.description,
         "specs": p.specs_json,
+        "image_url": p.image_url or "",
     }
 
 
@@ -695,6 +696,7 @@ def create_product_admin(
     stock_qty: int,
     warranty_months: int = 0,
     description: str = "",
+    image_url: str = "",
 ) -> dict:
     sku_clean = sku.strip().upper()
     name_clean = name.strip()
@@ -716,6 +718,7 @@ def create_product_admin(
         stock_qty=stock_qty,
         warranty_months=warranty_months,
         description=description.strip(),
+        image_url=image_url.strip(),
         is_active=True,
     )
     db.add(p)

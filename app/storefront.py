@@ -129,15 +129,49 @@ def _whatsapp_order_url(name: str, sku: str, price_usd: float) -> str:
     return f"https://wa.me/{_WHATSAPP_NUMBER}?text={quote(msg)}"
 
 
+_CAT_ICONS = {
+    "Laptops": "💻",
+    "Components": "🧩",
+    "Monitors": "🖥",
+    "Networking": "🌐",
+    "Cameras": "📹",
+    "Cable": "🔌",
+    "Accessories": "🎧",
+}
+
+
+def _safe_image_url(url: str | None) -> str:
+    val = (url or "").strip()
+    return val if val.startswith(("https://", "http://")) else ""
+
+
+def _product_media_html(name: str, category: str, image_url: str | None, large: bool = False) -> str:
+    icon = _CAT_ICONS.get(category, "📦")
+    safe_url = _safe_image_url(image_url)
+    cls = "item-hero-media" if large else "prod-media"
+    if safe_url:
+        return (
+            f'<div class="{cls}">'
+            f'<img src="{html.escape(safe_url)}" alt="{html.escape(name)}" loading="lazy" '
+            f'onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\';">'
+            f'<div class="media-fallback" style="display:none">{icon}</div>'
+            f'</div>'
+        )
+    return f'<div class="{cls}"><div class="media-fallback">{icon}</div></div>'
+
+
 def _layout(
     title: str,
     body: str,
     customer: Customer | None,
     cart_count: int = 0,
     description: str = "",
+    og_image: str = "",
 ) -> str:
     og_desc = description or f"تصفّح لابتوبات، شبكات، كاميرات مراقبة، وقطع كمبيوتر في {settings.store_name}. خدمة العملاء: 777729304 | 771499499"
     og_title = f"{title} — {settings.store_name}"
+    safe_og_img = _safe_image_url(og_image)
+    og_img_meta = f'<meta property="og:image" content="{html.escape(safe_og_img)}">' if safe_og_img else ""
     user_html = (
         f'<span class="user-pill">👤 {html.escape(customer.full_name or "عميل")}</span> '
         f'<a class="nav-link" href="/store/logout">خروج</a>'
@@ -156,7 +190,8 @@ def _layout(
 <meta property="og:site_name" content="{html.escape(settings.store_name)}">
 <meta property="og:title" content="{html.escape(og_title)}">
 <meta property="og:description" content="{html.escape(og_desc)}">
-<meta name="twitter:card" content="summary">
+{og_img_meta}
+<meta name="twitter:card" content="{'summary_large_image' if safe_og_img else 'summary'}">
 <meta name="twitter:title" content="{html.escape(og_title)}">
 <meta name="twitter:description" content="{html.escape(og_desc)}">
 <style>
@@ -177,6 +212,12 @@ def _layout(
   .panel {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:16px; box-shadow:0 2px 6px rgba(16,24,40,.04); }}
   .grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:14px; }}
   .card {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; box-shadow:0 2px 6px rgba(16,24,40,.04); }}
+  .prod-media {{ height:150px; border-radius:10px; overflow:hidden; background:#f2f5fc; display:flex; align-items:center; justify-content:center; margin-bottom:10px; border:1px solid #edf0f7; }}
+  .prod-media img {{ width:100%; height:100%; object-fit:contain; padding:6px; }}
+  .item-hero-media {{ height:260px; max-width:380px; border-radius:14px; overflow:hidden; background:#f2f5fc; display:flex; align-items:center; justify-content:center; border:1px solid var(--line); margin-bottom:14px; }}
+  .item-hero-media img {{ width:100%; height:100%; object-fit:contain; padding:10px; }}
+  .media-fallback {{ width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:46px; background:linear-gradient(135deg,#eef3ff,#f8fafc); }}
+  .item-hero-media .media-fallback {{ font-size:80px; }}
   .card h3 {{ font-size:16px; margin:0 0 4px; }}
   .card h3 a {{ color:var(--ink); text-decoration:none; }}
   .card h3 a:hover {{ color:var(--brand); }}
@@ -342,6 +383,7 @@ async def store_home(
         wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
         cards += f"""<div class="card">
   <div>
+    <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url)}</a>
     <div class="row" style="justify-content:space-between;margin-bottom:6px">
       <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
       {stock_badge}
@@ -490,6 +532,7 @@ async def store_item_detail(sku: str, request: Request):
 <p><a class="nav-link" href="/store">→ العودة للمنتجات</a></p>
 {_alerts_html(request)}
 <div class="panel">
+  {_product_media_html(p.name, p.category, p.image_url, large=True)}
   <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
   <h1 style="margin-top:8px">{html.escape(p.name)}</h1>
   <div class="muted">الماركة: {html.escape(p.brand)} | الكود: <b>{html.escape(p.sku)}</b> | الحالة: {avail_txt}</div>
@@ -500,7 +543,7 @@ async def store_item_detail(sku: str, request: Request):
 {f'<h2>المواصفات التقنية</h2><table>{specs_rows}</table>' if specs_rows else ''}
 """
     og_desc = (p.description or f"{p.name} — {p.brand} — ${float(p.price_usd):,.2f}")[:160]
-    return HTMLResponse(_layout(p.name, body, customer, cc, description=og_desc))
+    return HTMLResponse(_layout(p.name, body, customer, cc, description=og_desc, og_image=p.image_url or ""))
 
 
 @router.get("/bundles", response_class=HTMLResponse)
