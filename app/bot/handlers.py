@@ -64,6 +64,8 @@ TAB_BUNDLES = "🎁 الباقات والعروض"
 TAB_OFFERS = "🔥 عروض اليوم"
 TAB_HELP = "❓ مساعدة وأسئلة شائعة"
 TAB_HUMAN = "👨‍💼 تحدث مع موظف"
+TAB_WEB = "🌐 متجر الويب"
+TAB_WIZARD = "🧭 ساعدني أختار جهاز"
 TAB_HIDE = "🔽 إخفاء التبويبات"
 TAB_BACK = "🔙 رجوع للقائمة"
 
@@ -88,6 +90,7 @@ def _tabs_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(TAB_ORDERS), KeyboardButton(TAB_BEST)],
             [KeyboardButton(TAB_BUNDLES), KeyboardButton(TAB_OFFERS)],
             [KeyboardButton(TAB_HELP), KeyboardButton(TAB_HUMAN)],
+            [KeyboardButton(TAB_WEB), KeyboardButton(TAB_WIZARD)],
             [KeyboardButton(TAB_BACK), KeyboardButton(TAB_HIDE)],
         ],
         resize_keyboard=True,
@@ -1208,6 +1211,14 @@ async def _handle_tab_tap(update: Update, context: ContextTypes.DEFAULT_TYPE, cu
     human handoff is active for read-only browsing (cart/orders/best/etc.);
     only the AI chat itself is paused during handoff.
     """
+    if tab == TAB_WEB:
+        await cmd_web(update, context)
+        return True
+
+    if tab == TAB_WIZARD:
+        await cmd_wizard(update, context)
+        return True
+
     if tab == TAB_BACK:
         await update.message.reply_text(
             "🏠 القائمة الرئيسية — اختر القسم أو الخدمة التي تريدها:",
