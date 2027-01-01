@@ -104,7 +104,10 @@ BOT_COMMANDS = [
     BotCommand("offers", "🔥 عروض اليوم"),
     BotCommand("cart", "🛒 عرض سلة التسوق"),
     BotCommand("orders", "📦 طلباتي وتتبعها"),
-    BotCommand("help", "❓ المساعدة والأسئلة الشائعة"),
+    BotCommand("web", "🌐 فتح متجر الويب بحسابي"),
+    BotCommand("wizard", "🧭 ساعدني أختار جهاز"),
+    BotCommand("faq", "❓ الأسئلة الشائعة والسياسات"),
+    BotCommand("help", "ℹ️ المساعدة"),
     BotCommand("clear", "🧹 محادثة جديدة"),
     BotCommand("resume", "🤖 إعادة تفعيل المساعد الذكي"),
     BotCommand("tabs", "⌨️ إظهار التبويبات السفلية"),
@@ -490,6 +493,7 @@ InlineKeyboardButton("🏆 الأكثر مبيعاً", callback_data="action:bes
             InlineKeyboardButton("❓ أسئلة شائعة", callback_data="faq:menu"),
         ],
         [
+            InlineKeyboardButton("🌐 متجر الويب", callback_data="action:web"),
             InlineKeyboardButton("👨‍💼 تواصل مع موظف", callback_data="action:human"),
         ],
     ])
@@ -807,6 +811,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     context,
                     "⚠️ تنبيه مخزون بعد الطلب " + res["order_code"] + ":\n" + "\n".join(alert_lines),
                 )
+            return
+
+        if data == "action:web":
+            await cmd_web(update, context)
             return
 
         if data == "faq:menu":
