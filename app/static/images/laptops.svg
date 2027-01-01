@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 280" width="400" height="280">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e8f0ff"/><stop offset="100%" stop-color="#f5f8ff"/></linearGradient></defs>
+  <rect width="400" height="280" rx="18" fill="url(#bg)"/>
+  <circle cx="200" cy="128" r="78" fill="#dbe7ff" opacity="0.6"/>
+  <rect x="108" y="66" width="184" height="118" rx="10" fill="#1e293b"/>
+  <rect x="116" y="74" width="168" height="102" rx="6" fill="#3b82f6"/>
+  <path d="M116 140 L170 96 L218 134 L256 108 L284 140 L284 176 L116 176 Z" fill="#2563eb" opacity="0.65"/>
+  <circle cx="152" cy="96" r="10" fill="#93c5fd" opacity="0.8"/>
+  <path d="M84 188 H316 L306 202 H94 Z" fill="#475569"/>
+  <rect x="176" y="188" width="48" height="5" rx="2" fill="#94a3b8"/>
+  <text x="200" y="242" font-family="system-ui,Segoe UI,Tahoma,sans-serif" font-size="18" font-weight="700" fill="#1e3a8a" text-anchor="middle">Laptops • لابتوبات</text>
+</svg>

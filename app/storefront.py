@@ -140,19 +140,36 @@ _CAT_ICONS = {
 }
 
 
+_CAT_DEFAULT_IMAGES = {
+    "Laptops": "/static/images/laptops.svg",
+    "Components": "/static/images/components.svg",
+    "Monitors": "/static/images/monitors.svg",
+    "Networking": "/static/images/networking.svg",
+    "Cameras": "/static/images/cameras.svg",
+    "Cable": "/static/images/cable.svg",
+    "Accessories": "/static/images/accessories.svg",
+}
+
+
 def _safe_image_url(url: str | None) -> str:
     val = (url or "").strip()
-    return val if val.startswith(("https://", "http://")) else ""
+    if val.startswith(("https://", "http://", "/static/")):
+        return val
+    return ""
+
+
+def _resolve_product_image(category: str, image_url: str | None) -> str:
+    return _safe_image_url(image_url) or _CAT_DEFAULT_IMAGES.get(category, "")
 
 
 def _product_media_html(name: str, category: str, image_url: str | None, large: bool = False) -> str:
     icon = _CAT_ICONS.get(category, "📦")
-    safe_url = _safe_image_url(image_url)
+    resolved = _resolve_product_image(category, image_url)
     cls = "item-hero-media" if large else "prod-media"
-    if safe_url:
+    if resolved:
         return (
             f'<div class="{cls}">'
-            f'<img src="{html.escape(safe_url)}" alt="{html.escape(name)}" loading="lazy" '
+            f'<img src="{html.escape(resolved)}" alt="{html.escape(name)}" loading="lazy" '
             f'onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\';">'
             f'<div class="media-fallback" style="display:none">{icon}</div>'
             f'</div>'
@@ -250,6 +267,8 @@ def _layout(
   .fab-tg {{ background:#229ed9; }}
   .mini-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; margin-bottom:16px; }}
   .mini-card {{ background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:6px; box-shadow:0 1px 4px rgba(16,24,40,.04); }}
+  .mini-media {{ height:105px; border-radius:8px; overflow:hidden; background:#f2f5fc; display:flex; align-items:center; justify-content:center; margin-bottom:4px; }}
+  .mini-media img {{ width:100%; height:100%; object-fit:contain; }}
   .section-head {{ display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px; }}
   .section-head h2 {{ margin:0; }}
   footer {{ margin-top:34px; padding:16px 0 70px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
@@ -413,7 +432,9 @@ async def store_home(
     if show_showcase:
         if best_sellers:
             bs_cards = "".join(
-                f'<div class="mini-card"><div><span class="badge">⭐ الأكثر مبيعاً</span>'
+                f'<div class="mini-card"><div>'
+                f'<a href="/store/item/{html.escape(p["sku"])}"><div class="mini-media"><img src="{html.escape(_resolve_product_image(p["category"], p.get("image_url")))}" alt="{html.escape(p["name"])}" loading="lazy"></div></a>'
+                f'<span class="badge">⭐ الأكثر مبيعاً</span>'
                 f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
                 f'<div class="muted">{html.escape(p["brand"])}</div></div>'
                 f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--brand-dark)">{_fmt_price_html(p["price_usd"])}</b>'
@@ -424,7 +445,9 @@ async def store_home(
 
         if low_offers:
             of_cards = "".join(
-                f'<div class="mini-card"><div><span class="badge badge-low">🔥 كمية محدودة</span>'
+                f'<div class="mini-card"><div>'
+                f'<a href="/store/item/{html.escape(p["sku"])}"><div class="mini-media"><img src="{html.escape(_resolve_product_image(p["category"], p.get("image_url")))}" alt="{html.escape(p["name"])}" loading="lazy"></div></a>'
+                f'<span class="badge badge-low">🔥 كمية محدودة</span>'
                 f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
                 f'<div class="muted">اطلب الآن قبل النفاد</div></div>'
                 f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--brand-dark)">{_fmt_price_html(p["price_usd"])}</b>'
@@ -543,7 +566,10 @@ async def store_item_detail(sku: str, request: Request):
 {f'<h2>المواصفات التقنية</h2><table>{specs_rows}</table>' if specs_rows else ''}
 """
     og_desc = (p.description or f"{p.name} — {p.brand} — ${float(p.price_usd):,.2f}")[:160]
-    return HTMLResponse(_layout(p.name, body, customer, cc, description=og_desc, og_image=p.image_url or ""))
+    og_img = p.image_url or _resolve_product_image(p.category, "")
+    if og_img.startswith("/static/"):
+        og_img = f"{get_public_base_url()}{og_img}"
+    return HTMLResponse(_layout(p.name, body, customer, cc, description=og_desc, og_image=og_img))
 
 
 @router.get("/bundles", response_class=HTMLResponse)
