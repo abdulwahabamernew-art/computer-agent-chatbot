@@ -159,13 +159,39 @@ def _safe_image_url(url: str | None) -> str:
     return ""
 
 
-def _resolve_product_image(category: str, image_url: str | None) -> str:
-    return _safe_image_url(image_url) or _CAT_DEFAULT_IMAGES.get(category, "")
+def _is_camera_fields(category: str, subcategory: str = "", sku: str = "") -> bool:
+    return (
+        (category or "").strip() == "Cameras"
+        or (subcategory or "").strip().lower() == "cameras"
+        or (sku or "").strip().upper().startswith("CAM-")
+    )
 
 
-def _product_media_html(name: str, category: str, image_url: str | None, large: bool = False) -> str:
-    icon = _CAT_ICONS.get(category, "📦")
-    resolved = _resolve_product_image(category, image_url)
+def _resolve_product_image(
+    category: str,
+    image_url: str | None,
+    subcategory: str = "",
+    sku: str = "",
+) -> str:
+    safe = _safe_image_url(image_url)
+    if safe:
+        return safe
+    if _is_camera_fields(category, subcategory, sku):
+        return _CAT_DEFAULT_IMAGES["Cameras"]
+    return _CAT_DEFAULT_IMAGES.get(category, "")
+
+
+def _product_media_html(
+    name: str,
+    category: str,
+    image_url: str | None,
+    large: bool = False,
+    subcategory: str = "",
+    sku: str = "",
+) -> str:
+    eff_cat = "Cameras" if _is_camera_fields(category, subcategory, sku) else category
+    icon = _CAT_ICONS.get(eff_cat, "📦")
+    resolved = _resolve_product_image(category, image_url, subcategory=subcategory, sku=sku)
     cls = "item-hero-media" if large else "prod-media"
     if resolved:
         return (
@@ -533,7 +559,7 @@ def _render_product_card(p: Product) -> str:
     wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
     return f"""<div class="card">
   <div>
-    <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url)}</a>
+    <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url, subcategory=p.subcategory or "", sku=p.sku)}</a>
     <div class="card-meta">
       <span>{html.escape(p.brand)}</span>
       {status_html}
@@ -548,6 +574,14 @@ def _render_product_card(p: Product) -> str:
     </div>
   </div>
 </div>"""
+
+
+_FEATURED_CAMERA_SKUS = [
+    "CAM-DAHUA-KIT4",
+    "CAM-HIK-IPKIT",
+    "CAM-WIRELESS-KIT",
+    "CAM-DAH-XVR8CH",
+]
 
 
 @router.get("", response_class=HTMLResponse)
@@ -565,13 +599,19 @@ async def store_home(
     with SessionLocal() as db:
         customer = _get_current_customer(request, db)
         cc = _cart_count(db, customer)
-        all_cats = sorted({
-            r[0] for r in db.query(Product.category).filter(Product.is_active.is_(True)).distinct().all() if r[0]
-        })
-        cat_q = db.query(Product).filter(Product.is_active.is_(True))
-        if category:
-            cat_q = cat_q.filter(Product.category == category)
-        cat_products = cat_q.all()
+        all_active = db.query(Product).filter(Product.is_active.is_(True)).all()
+        all_cats_set = {p.category for p in all_active if p.category}
+        has_cameras = any(_is_camera_fields(p.category, p.subcategory or "", p.sku) for p in all_active)
+        if has_cameras:
+            all_cats_set.add("Cameras")
+        all_cats = sorted(all_cats_set)
+
+        if category == "Cameras":
+            cat_products = [p for p in all_active if _is_camera_fields(p.category, p.subcategory or "", p.sku)]
+        elif category:
+            cat_products = [p for p in all_active if p.category == category]
+        else:
+            cat_products = list(all_active)
 
         brand_counts: dict[str, int] = {}
         thinkpad_count = 0
@@ -614,6 +654,7 @@ async def store_home(
         total_pages = 1 if group_mode else max(1, (total_products + _STORE_PAGE_SIZE - 1) // _STORE_PAGE_SIZE)
         page = max(1, min(page, total_pages))
         show_showcase = not q.strip() and not category and not brand and not group_mode and not in_stock and not sort and page == 1
+        camera_offers: list[Product] = []
         if show_showcase:
             by_sku = {p.sku: p for p in products}
             best_sellers = [
@@ -621,6 +662,24 @@ async def store_home(
                 for sku in store_tools.BEST_SELLER_SKUS[:4]
                 if sku in by_sku
             ]
+            # Featured surveillance camera kits & offers
+            picked_skus: set[str] = set()
+            for c_sku in _FEATURED_CAMERA_SKUS:
+                cp = by_sku.get(c_sku)
+                if cp and cp.stock_qty > 0:
+                    camera_offers.append(cp)
+                    picked_skus.add(c_sku)
+            if len(camera_offers) < 4:
+                extra_cams = sorted(
+                    (
+                        p for p in products
+                        if _is_camera_fields(p.category, p.subcategory or "", p.sku)
+                        and p.sku not in picked_skus
+                        and p.stock_qty > 0
+                    ),
+                    key=lambda x: (-float(x.price_usd), x.name),
+                )
+                camera_offers.extend(extra_cams[: 4 - len(camera_offers)])
             low_offers = [
                 store_tools.serialize_product(p)
                 for p in sorted(
@@ -628,9 +687,15 @@ async def store_home(
                     key=lambda x: (x.stock_qty, -x.price_usd),
                 )[:4]
             ]
+            bundle_keys = ["cctv_shop", "cctv_ip", "cctv_single", "home_network"]
             bundles_preview = []
-            for key, b in list(store_tools.BUNDLES.items())[:3]:
+            for key in bundle_keys:
+                b = store_tools.BUNDLES.get(key)
+                if not b:
+                    continue
                 b_items = [store_tools.serialize_product(by_sku[s]) for s in b["skus"] if s in by_sku]
+                if not b_items:
+                    continue
                 bundles_preview.append({
                     "key": key,
                     "name": b["name"],
@@ -730,10 +795,18 @@ async def store_home(
         pager_html = f'<div class="pager">{"".join(p_parts)}</div>'
     showcase_html = ""
     if show_showcase:
+        if camera_offers:
+            cam_cards = "".join(_render_product_card(p) for p in camera_offers)
+            showcase_html += (
+                '<div class="section-head"><h2>📹 عروض كاميرات المراقبة وأنظمة الحماية</h2>'
+                '<a class="nav-link" href="/store?category=Cameras" style="font-size:13px">عرض جميع الكاميرات</a></div>'
+                f'<div class="grid" style="margin-bottom:26px">{cam_cards}</div>'
+            )
+
         if best_sellers:
             bs_cards = "".join(
                 f'<div class="mini-card"><div>'
-                f'<a href="/store/item/{html.escape(p["sku"])}"><div class="mini-media"><img src="{html.escape(_resolve_product_image(p["category"], p.get("image_url")))}" alt="{html.escape(p["name"])}" loading="lazy"></div></a>'
+                f'<a href="/store/item/{html.escape(p["sku"])}"><div class="mini-media"><img src="{html.escape(_resolve_product_image(p["category"], p.get("image_url"), subcategory=p.get("subcategory") or "", sku=p["sku"]))}" alt="{html.escape(p["name"])}" loading="lazy"></div></a>'
                 f'<div class="muted">{html.escape(p["brand"])}</div>'
                 f'<div style="font-weight:600;font-size:14px;margin-top:2px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div></div>'
                 f'<div class="row" style="justify-content:space-between;margin-top:6px"><b style="color:var(--ink)">{_fmt_price_html(p["price_usd"])}</b>'
@@ -744,7 +817,7 @@ async def store_home(
 
         if bundles_preview:
             bd_cards = "".join(
-                f'<div class="mini-card"><div><span class="badge">باقة جاهزة</span>'
+                f'<div class="mini-card"><div><span class="badge">{"باقة مراقبة" if b["key"].startswith("cctv") else "باقة جاهزة"}</span>'
                 f'<div style="font-weight:700;font-size:15px;margin-top:8px">{html.escape(b["name"])}</div>'
                 f'<div class="muted" style="margin-top:4px">{html.escape(b.get("note", ""))}</div></div>'
                 f'<div class="row" style="justify-content:space-between;margin-top:8px"><b style="color:var(--ink)">{_fmt_price_html(b["total_usd"])}</b>'
@@ -995,7 +1068,7 @@ async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
         status_html = '<span class="status-dot dot-low"><i></i>كمية محدودة</span>' if p.stock_qty <= 3 else '<span class="status-dot dot-ok"><i></i>متوفر</span>'
         rec_cards += f"""<div class="card">
   <div>
-    <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url)}</a>
+    <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url, subcategory=p.subcategory or "", sku=p.sku)}</a>
     <div class="card-meta">
       <span>{html.escape(p.brand)}</span>
       {status_html}
@@ -1109,8 +1182,8 @@ async def store_item_detail(sku: str, request: Request):
 <p><a class="nav-link" href="/store">→ العودة للمنتجات</a></p>
 {_alerts_html(request)}
 <div class="panel">
-  {_product_media_html(p.name, p.category, p.image_url, large=True)}
-  <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
+  {_product_media_html(p.name, p.category, p.image_url, large=True, subcategory=p.subcategory or "", sku=p.sku)}
+  <span class="badge">{html.escape("كاميرات مراقبة" if _is_camera_fields(p.category, p.subcategory or "", p.sku) else _CAT_LABELS.get(p.category, p.category))}</span>
   <h1 style="margin-top:8px">{html.escape(p.name)}</h1>
   <div class="muted">الماركة: {html.escape(p.brand)} | الكود: <b>{html.escape(p.sku)}</b> | الحالة: {avail_txt}</div>
   <div class="price" style="font-size:24px;margin:14px 0">{_fmt_price_html(p.price_usd)}</div>
@@ -1120,7 +1193,7 @@ async def store_item_detail(sku: str, request: Request):
 {f'<h2>المواصفات التقنية</h2><table>{specs_rows}</table>' if specs_rows else ''}
 """
     og_desc = (p.description or f"{p.name} — {p.brand} — ${float(p.price_usd):,.2f}")[:160]
-    og_img = p.image_url or _resolve_product_image(p.category, "")
+    og_img = p.image_url or _resolve_product_image(p.category, "", subcategory=p.subcategory or "", sku=p.sku)
     if og_img.startswith("/static/"):
         og_img = f"{get_public_base_url()}{og_img}"
     return HTMLResponse(_layout(p.name, body, customer, cc, description=og_desc, og_image=og_img))
@@ -1134,18 +1207,30 @@ async def store_bundles(request: Request):
         bundles = store_tools.get_bundles(db).get("bundles", [])
         offers = store_tools.get_offers(db)
 
-    b_html = ""
-    for b in bundles:
+    def _bundle_card(b: dict) -> str:
         items_li = "".join(
             f"<li><a class=\"nav-link\" href=\"/store/item/{html.escape(it['sku'])}\">{html.escape(it['name'])}</a> — {_fmt_price_html(it['price_usd'])}</li>"
             for it in b.get("items", [])
         )
-        b_html += f"""<div class="panel">
-  <h2 style="margin-top:0">{html.escape(b['name'])}</h2>
-  {f'<p class="muted" style="margin-top:0">{html.escape(b["note"])}</p>' if b.get("note") else ''}
+        wa_b = html.escape(
+            f"https://wa.me/{_WHATSAPP_NUMBER}?text="
+            + quote(f"مرحباً {settings.store_name}، أرغب بالطلب أو الاستفسار عن:\n• {b['name']}\n• الإجمالي التقديري: ${float(b['total_usd']):,.2f}")
+        )
+        return f"""<div class="panel">
+  <span class="badge">{"باقة كاميرات مراقبة" if b["key"].startswith("cctv") else "باقة جاهزة"}</span>
+  <h2 style="margin-top:8px">{html.escape(b['name'])}</h2>
+  {f'<p class="muted" style="margin-top:4px">{html.escape(b["note"])}</p>' if b.get("note") else ''}
   <ul>{items_li}</ul>
-  <div class="price">الإجمالي التقديري: {_fmt_price_html(b['total_usd'])}</div>
+  <div class="row" style="justify-content:space-between;margin-top:10px">
+    <div class="price">الإجمالي التقديري: {_fmt_price_html(b['total_usd'])}</div>
+    <a class="btn btn-wa" href="{wa_b}" target="_blank" rel="noopener">اطلب عبر واتساب</a>
+  </div>
 </div>"""
+
+    cam_bundles = [b for b in bundles if b["key"].startswith("cctv") and b.get("items")]
+    other_bundles = [b for b in bundles if not b["key"].startswith("cctv") and b.get("items")]
+    cam_b_html = "".join(_bundle_card(b) for b in cam_bundles)
+    other_b_html = "".join(_bundle_card(b) for b in other_bundles)
 
     low_html = "".join(
         f'<div class="card"><div><h3><a href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"])}</a></h3>'
@@ -1154,9 +1239,11 @@ async def store_bundles(request: Request):
         for p in (offers.get("low_stock") or [])[:6]
     )
     body = f"""
-<h1>🎁 الباقات الجاهزة وعروض اليوم</h1>
-{b_html or '<div class="panel">لا توجد باقات متاحة حالياً.</div>'}
-<h2>🔥 قاربت على النفاد</h2>
+<h1>الباقات الجاهزة وعروض اليوم</h1>
+{f'<div class="section-head"><h2>📹 باقات وعروض كاميرات المراقبة</h2><a class="nav-link" href="/store?category=Cameras" style="font-size:13px">عرض جميع الكاميرات</a></div>{cam_b_html}' if cam_b_html else ''}
+<div class="section-head"><h2>الباقات الجاهزة الأخرى</h2></div>
+{other_b_html or '<div class="panel">لا توجد باقات متاحة حالياً.</div>'}
+<div class="section-head"><h2>كمية محدودة</h2></div>
 <div class="grid">{low_html or '<div class="panel">لا توجد عروض نافدة حالياً.</div>'}</div>
 """
     return HTMLResponse(_layout("الباقات والعروض", body, customer, cc))
