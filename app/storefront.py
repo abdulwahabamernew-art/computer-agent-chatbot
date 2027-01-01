@@ -265,31 +265,63 @@ def _layout(
   .alert.ok {{ background:#e7f8ec; color:#14632e; }}
   .alert.err {{ background:#ffe9e9; color:#8a1c1c; }}
   .row {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
-  .fab-wrap {{ position:fixed; left:16px; bottom:16px; display:flex; flex-direction:column; gap:8px; z-index:30; }}
-  .fab {{ display:flex; align-items:center; gap:6px; padding:10px 14px; border-radius:999px; color:#fff; text-decoration:none; font-size:13px; font-weight:700; box-shadow:0 4px 12px rgba(0,0,0,.18); }}
+  .fab-wrap {{ position:fixed; left:14px; bottom:18px; display:flex; flex-direction:column; gap:8px; z-index:30; }}
+  .fab {{ width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:999px; color:#fff; text-decoration:none; font-size:20px; box-shadow:0 4px 12px rgba(0,0,0,.2); }}
   .fab-wa {{ background:#16a34a; }}
   .fab-tg {{ background:#229ed9; }}
+  .trust-bar {{ display:flex; flex-wrap:wrap; justify-content:center; gap:18px; background:#fff; border-bottom:1px solid var(--line); padding:8px 14px; font-size:12px; font-weight:600; color:#334155; }}
+  .card-actions {{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }}
+  .card-actions form {{ margin:0; }}
+  .card-actions button, .card-actions .btn {{ width:100%; padding:8px 6px; font-size:12.5px; }}
+  .pager {{ display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px; margin:22px 0 8px; }}
+  .pager a, .pager span {{ padding:7px 14px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); text-decoration:none; font-size:13px; font-weight:700; }}
+  .pager span.cur {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
   .mini-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; margin-bottom:16px; }}
   .mini-card {{ background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:6px; box-shadow:0 1px 4px rgba(16,24,40,.04); }}
   .mini-media {{ height:105px; border-radius:8px; overflow:hidden; background:#f2f5fc; display:flex; align-items:center; justify-content:center; margin-bottom:4px; }}
   .mini-media img {{ width:100%; height:100%; object-fit:contain; }}
   .section-head {{ display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px; }}
   .section-head h2 {{ margin:0; }}
-  footer {{ margin-top:34px; padding:16px 0 70px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
+  .mobile-nav {{ display:none; position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--line); z-index:40; justify-content:space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow:0 -2px 10px rgba(16,24,40,.06); }}
+  .mobile-nav a {{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:#475467; text-decoration:none; padding:2px 8px; }}
+  .mobile-nav a.active {{ color:var(--brand); }}
+  footer {{ margin-top:34px; padding:16px 0 24px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
+  @media (max-width: 720px) {{
+    .desktop-nav {{ display:none; }}
+    .mobile-nav {{ display:flex; }}
+    .wrap {{ padding:14px 12px 92px; }}
+    .mini-grid {{ display:flex; overflow-x:auto; scroll-snap-type:x mandatory; gap:10px; padding-bottom:6px; -webkit-overflow-scrolling:touch; }}
+    .mini-card {{ min-width:190px; max-width:190px; scroll-snap-align:start; flex:0 0 auto; }}
+    .pills {{ flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; -webkit-overflow-scrolling:touch; }}
+    .pill {{ flex:0 0 auto; white-space:nowrap; }}
+    .fab-wrap {{ bottom:74px; left:12px; }}
+    .grid {{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }}
+    .card {{ padding:10px; }}
+    .prod-media {{ height:115px; }}
+    .card h3 {{ font-size:13.5px; }}
+    .price {{ font-size:15px; }}
+  }}
 </style>
 </head>
 <body>
 <header><div class="topbar">
   <a class="logo" href="/store"><img src="/static/images/logo.jpg" alt="{html.escape(settings.store_name)}"><span>{html.escape(settings.store_name)}<small>لخدمات الكمبيوتر وأنظمة الحماية</small></span></a>
   <nav>
-    <a class="nav-link" href="/store">المنتجات</a>
-    <a class="nav-link" href="/store/bundles">🎁 الباقات</a>
-    <a class="nav-link" href="/store/policies">❓ السياسات</a>
-    <a class="nav-link" href="/store/cart">🛒 سلتي{cart_badge}</a>
-    <a class="nav-link" href="/store/orders">📦 طلباتي</a>
+    <span class="desktop-nav" style="display:flex;gap:12px;align-items:center">
+      <a class="nav-link" href="/store">المنتجات</a>
+      <a class="nav-link" href="/store/bundles">🎁 الباقات</a>
+      <a class="nav-link" href="/store/policies">❓ السياسات</a>
+      <a class="nav-link" href="/store/cart">🛒 سلتي{cart_badge}</a>
+      <a class="nav-link" href="/store/orders">📦 طلباتي</a>
+    </span>
     {user_html}
   </nav>
 </div></header>
+<div class="trust-bar">
+  <span>🚚 توصيل سريع</span>
+  <span>💳 دفع مرن</span>
+  <span>🛠 دعم فني مباشر</span>
+</div>
 <div class="wrap">
 {body}
 <footer>
@@ -297,9 +329,15 @@ def _layout(
   {html.escape(settings.store_name)} — تطوير النظام: <strong style="color:#172033">م عبدالوهاب عامر</strong>
 </footer>
 </div>
+<nav class="mobile-nav" aria-label="التنقل السريع">
+  <a href="/store">🏠<span>الرئيسية</span></a>
+  <a href="/store/bundles">🎁<span>الباقات</span></a>
+  <a href="/store/cart">🛒<span>سلتي{cart_badge}</span></a>
+  <a href="/store/orders">📦<span>طلباتي</span></a>
+</nav>
 <div class="fab-wrap">
-  <a class="fab fab-wa" href="https://wa.me/{_WHATSAPP_NUMBER}?text={quote('مرحباً ' + settings.store_name + '، أرغب بالاستفسار عن منتج.')}" target="_blank" rel="noopener">💬 واتساب</a>
-  <a class="fab fab-tg" href="https://t.me/my_comp_store_bot" target="_blank" rel="noopener">🤖 البوت</a>
+  <a class="fab fab-wa" title="واتساب خدمة العملاء" aria-label="واتساب" href="https://wa.me/{_WHATSAPP_NUMBER}?text={quote('مرحباً ' + settings.store_name + '، أرغب بالاستفسار عن منتج.')}" target="_blank" rel="noopener">💬</a>
+  <a class="fab fab-tg" title="بوت تيليجرام" aria-label="تيليجرام" href="https://t.me/my_comp_store_bot" target="_blank" rel="noopener">🤖</a>
 </div>
 </body></html>"""
 
@@ -338,6 +376,9 @@ async def store_logout():
     return resp
 
 
+_STORE_PAGE_SIZE = 16
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def store_home(
@@ -346,6 +387,7 @@ async def store_home(
     category: str = "",
     in_stock: int = 0,
     sort: str = "",
+    page: int = 1,
 ):
     with SessionLocal() as db:
         customer = _get_current_customer(request, db)
@@ -372,9 +414,11 @@ async def store_home(
         else:
             query = query.order_by(Product.stock_qty.desc(), Product.category.asc(), Product.name.asc())
         products = query.all()
-        show_showcase = not q.strip() and not category and not in_stock and not sort
+        total_products = len(products)
+        total_pages = max(1, (total_products + _STORE_PAGE_SIZE - 1) // _STORE_PAGE_SIZE)
+        page = max(1, min(page, total_pages))
+        show_showcase = not q.strip() and not category and not in_stock and not sort and page == 1
         if show_showcase:
-            # Compute showcase sections in memory from already-fetched active products (0 extra DB queries)
             by_sku = {p.sku: p for p in products}
             best_sellers = [
                 store_tools.serialize_product(by_sku[sku])
@@ -402,6 +446,8 @@ async def store_home(
             best_sellers = []
             low_offers = []
             bundles_preview = []
+        start_idx = (page - 1) * _STORE_PAGE_SIZE
+        page_products = products[start_idx : start_idx + _STORE_PAGE_SIZE]
 
     sort_qs = f"&sort={quote(sort)}" if sort else ""
     pills = f'<a class="pill{" active" if not category else ""}" href="/store{("?sort=" + quote(sort)) if sort else ""}">الكل</a>'
@@ -410,7 +456,7 @@ async def store_home(
         pills += f'<a class="pill{" active" if c == category else ""}" href="/store?category={quote(c)}{sort_qs}">{html.escape(lbl)}</a>'
 
     cards = ""
-    for p in products:
+    for p in page_products:
         if p.stock_qty <= 0:
             stock_badge = '<span class="badge badge-out">غير متوفر حالياً</span>'
             add_btn = '<button disabled>غير متوفر</button>'
@@ -441,23 +487,40 @@ async def store_home(
     <div class="muted">{html.escape(p.brand)} • كود: {sku_esc}</div>
   </div>
   <div>
-    <div class="price" style="margin-bottom:8px">{_fmt_price_html(p.price_usd)}</div>
-    <div class="row" style="justify-content:space-between">
+    <div class="price">{_fmt_price_html(p.price_usd)}</div>
+    <div class="card-actions">
       {add_btn}
-      <a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener" style="padding:7px 10px;font-size:12px">💬 واتساب</a>
-      <a class="nav-link" href="/store/item/{sku_esc}">التفاصيل</a>
+      <a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener">💬 واتساب</a>
     </div>
   </div>
 </div>"""
 
-    guest_banner = (
-        ""
-        if customer
-        else '<div class="panel" style="background:#eef4ff;border-color:#c7d7fe">'
-             '👋 <b>مرحباً بك في متجرنا الإلكتروني!</b> يمكنك تصفح كل المنتجات والأسعار بحرية. '
-             'لإضافة منتجات للسلة وإتمام الطلب ومتابعة طلباتك، افتح بوت تيليجرام وأرسل <b><code>/web</code></b> لتحصل على رابط دخول فوري بحسابك.'
-             '</div>'
-    )
+    # Build clean pagination preserving active filters
+    def _page_url(target_page: int) -> str:
+        params = [f"page={target_page}"]
+        if q.strip():
+            params.append(f"q={quote(q.strip())}")
+        if category:
+            params.append(f"category={quote(category)}")
+        if in_stock:
+            params.append("in_stock=1")
+        if sort:
+            params.append(f"sort={quote(sort)}")
+        return "/store?" + "&".join(params)
+
+    pager_html = ""
+    if total_pages > 1:
+        p_parts = []
+        if page > 1:
+            p_parts.append(f'<a href="{_page_url(page - 1)}">◀️ السابق</a>')
+        for num in range(1, total_pages + 1):
+            if num == page:
+                p_parts.append(f'<span class="cur">{num}</span>')
+            elif num == 1 or num == total_pages or abs(num - page) <= 1:
+                p_parts.append(f'<a href="{_page_url(num)}">{num}</a>')
+        if page < total_pages:
+            p_parts.append(f'<a href="{_page_url(page + 1)}">التالي ▶️</a>')
+        pager_html = f'<div class="pager">{"".join(p_parts)}</div>'
     showcase_html = ""
     if show_showcase:
         if best_sellers:
@@ -508,16 +571,14 @@ async def store_home(
 </div>"""
 
     body = f"""
-<h1>تصفّح المنتجات ({len(products)})</h1>
 {_alerts_html(request)}
-{guest_banner}
-<form method="get" action="/store" class="row" style="margin-bottom:8px">
-  <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، راوتر، كاميرا، أو كود SKU..." style="flex:1;min-width:220px">
+<form method="get" action="/store" class="row" style="margin:6px 0 8px">
+  <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، راوتر، كاميرا، أو كود SKU..." style="flex:1;min-width:200px">
   {'<input type="hidden" name="category" value="' + html.escape(category) + '">' if category else ''}
   <select name="sort" aria-label="الترتيب">
     <option value=""{' selected' if not sort else ''}>الترتيب: الافتراضي</option>
-    <option value="price_asc"{' selected' if sort == 'price_asc' else ''}>السعر: الأقل أولاً</option>
-    <option value="price_desc"{' selected' if sort == 'price_desc' else ''}>السعر: الأعلى أولاً</option>
+    <option value="price_asc"{' selected' if sort == 'price_asc' else ''}>الأقل سعراً</option>
+    <option value="price_desc"{' selected' if sort == 'price_desc' else ''}>الأعلى سعراً</option>
     <option value="newest"{' selected' if sort == 'newest' else ''}>الأحدث</option>
   </select>
   <label style="font-size:13px"><input type="checkbox" name="in_stock" value="1"{' checked' if in_stock else ''}> المتوفر فقط</label>
@@ -525,8 +586,9 @@ async def store_home(
 </form>
 <div class="pills">{pills}</div>
 {showcase_html}
-<div class="section-head"><h2>📦 جميع المنتجات ({len(products)})</h2></div>
+<div class="section-head"><h2>📦 جميع المنتجات ({total_products})</h2><span class="muted">صفحة {page} من {total_pages}</span></div>
 <div class="grid">{cards or '<div class="panel">لا توجد منتجات مطابقة لبحثك حالياً.</div>'}</div>
+{pager_html}
 {missing_box}
 """
     return HTMLResponse(_layout("المتجر", body, customer, cc))
