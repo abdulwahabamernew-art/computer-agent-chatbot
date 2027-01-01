@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     # approximate Yemeni Rial prices alongside USD. Leave 0 to show USD only.
     usd_to_yer_rate: float = 0.0
 
+    # Per-user AI rate limits (applied only to Gemini calls; admin is exempt).
+    # Set to 0 to disable either limit.
+    ai_rate_limit_per_min: int = 10
+    ai_rate_limit_per_day: int = 80
+
     @property
     def normalized_database_url(self) -> str:
         url = self.database_url.strip()

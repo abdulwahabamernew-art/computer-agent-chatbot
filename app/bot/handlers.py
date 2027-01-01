@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 import json
 import logging
 import time
@@ -843,6 +844,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     reply_markup=_menu_keyboard(),
                 )
                 return
+            allowed, wait_sec = _check_ai_rate_limit(user.id)
+            if not allowed:
+                await query.message.reply_text(_rate_limit_message(wait_sec), reply_markup=_menu_keyboard())
+                return
             try:
                 reply = await _run_agent_with_typing(
                     context.bot,
@@ -1128,6 +1133,67 @@ async def _handle_tab_tap(update: Update, context: ContextTypes.DEFAULT_TYPE, cu
     return False
 
 
+_ai_request_timestamps: dict[int, deque[float]] = {}
+_RATE_WINDOW_MIN = 60.0
+_RATE_WINDOW_DAY = 86400.0
+
+
+def _check_ai_rate_limit(user_id: int) -> tuple[bool, int]:
+    """Sliding-window AI rate limit per user (admin is exempt).
+
+    Returns (allowed, retry_after_seconds).
+    """
+    if settings.admin_telegram_id and user_id == settings.admin_telegram_id:
+        return True, 0
+
+    per_min = settings.ai_rate_limit_per_min
+    per_day = settings.ai_rate_limit_per_day
+    if per_min <= 0 and per_day <= 0:
+        return True, 0
+
+    now = time.monotonic()
+    cutoff_day = now - _RATE_WINDOW_DAY
+    bucket = _ai_request_timestamps.get(user_id)
+    if bucket is None:
+        bucket = deque()
+        _ai_request_timestamps[user_id] = bucket
+    else:
+        while bucket and bucket[0] <= cutoff_day:
+            bucket.popleft()
+
+    if per_min > 0:
+        cutoff_min = now - _RATE_WINDOW_MIN
+        recent_min = [ts for ts in bucket if ts > cutoff_min]
+        if len(recent_min) >= per_min:
+            wait = max(1, int(recent_min[0] + _RATE_WINDOW_MIN - now) + 1)
+            return False, wait
+
+    if per_day > 0 and len(bucket) >= per_day:
+        wait = max(1, int(bucket[0] + _RATE_WINDOW_DAY - now) + 1)
+        return False, wait
+
+    bucket.append(now)
+    # Periodic lightweight cleanup for very large dicts
+    if len(_ai_request_timestamps) > 5000:
+        stale = [uid for uid, dq in _ai_request_timestamps.items() if not dq or dq[-1] <= cutoff_day]
+        for uid in stale:
+            _ai_request_timestamps.pop(uid, None)
+    return True, 0
+
+
+def _rate_limit_message(wait_seconds: int) -> str:
+    if wait_seconds >= 3600:
+        hours = (wait_seconds + 3599) // 3600
+        return (
+            f"⏳ وصلت للحد اليومي لرسائل المساعد الذكي، يرجى المحاولة بعد حوالي {hours} ساعة.\n"
+            "يمكنك الاستمرار في تصفح الأقسام أو استخدام المعالج /wizard بحرية الآن."
+        )
+    return (
+        f"⏳ أرسلت عدة رسائل بسرعة، يرجى الانتظار {wait_seconds} ثانية ثم المحاولة مرة أخرى.\n"
+        "يمكنك تصفح الأقسام أو استخدام المعالج /wizard بحرية في هذه الأثناء."
+    )
+
+
 async def _run_agent_with_typing(
     bot,
     chat_id: int,
@@ -1192,6 +1258,11 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
             return
 
+        allowed, wait_sec = _check_ai_rate_limit(user.id)
+        if not allowed:
+            await update.message.reply_text(_rate_limit_message(wait_sec), reply_markup=_tabs_keyboard())
+            return
+
         try:
             reply = await _run_agent_with_typing(
                 context.bot,
@@ -1229,6 +1300,11 @@ async def handle_voice_message(update: Update, context: ContextTypes.DEFAULT_TYP
                 "محادثتك محوّلة حاليًا لموظف بشري وسيتم الرد عليك قريبًا.\n"
                 "إذا رغبت في العودة للمساعد الذكي الآن، أرسل /resume."
             )
+            return
+
+        allowed, wait_sec = _check_ai_rate_limit(user.id)
+        if not allowed:
+            await update.message.reply_text(_rate_limit_message(wait_sec), reply_markup=_menu_keyboard())
             return
 
         try:
