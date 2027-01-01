@@ -1043,6 +1043,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             )
             await _notify_admin(context, _format_customer_summary_for_admin(summary))
 
+        elif data.startswith("mng:"):
+            await _handle_manage_callback(update, context, db, data)
+            return
+
         elif data.startswith("adm:"):
             # Quick admin product controls: adm:st:SKU:DELTA or adm:tg:SKU
             if not _is_inventory_admin(update):
@@ -1385,6 +1389,11 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     text = update.message.text.strip()
 
     with SessionLocal() as db:
+        # Interactive admin price/stock edit mode (from /manage)
+        if _is_inventory_admin(update) and context.user_data.get("admin_edit"):
+            if await _handle_admin_edit_input(update, context, db, text):
+                return
+
         customer = store_tools.get_or_create_customer(db, str(user.id), user.full_name or "", user.username or "")
 
         # Phase 1: bottom-tab taps are navigation, handled instantly before
@@ -1509,6 +1518,323 @@ def _format_admin_product_card(p: Product) -> tuple[str, InlineKeyboardMarkup]:
         ]
     ])
     return text, kb
+
+
+_MANAGE_PAGE_SIZE = 8
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789.")
+_CAT_ICONS = {
+    "Laptops": "💻",
+    "Components": "🧩",
+    "Monitors": "🖥",
+    "Networking": "🌐",
+    "Cameras": "📹",
+    "Cable": "🔌",
+    "Accessories": "🎧",
+}
+
+
+def _normalize_number_text(raw: str) -> str:
+    return raw.translate(_ARABIC_DIGITS).replace("$", "").replace(",", "").strip()
+
+
+def _manage_categories_view(db) -> tuple[str, InlineKeyboardMarkup]:
+    rows = (
+        db.query(Product.category, func.count(Product.id))
+        .group_by(Product.category)
+        .order_by(Product.category.asc())
+        .all()
+    )
+    low_count = db.query(Product).filter(Product.stock_qty <= 3).count()
+    hidden_count = db.query(Product).filter(Product.is_active.is_(False)).count()
+    total = sum(cnt for _, cnt in rows)
+
+    kb_rows: list[list[InlineKeyboardButton]] = []
+    pair: list[InlineKeyboardButton] = []
+    for cat, cnt in rows:
+        icon = _CAT_ICONS.get(cat, "📦")
+        pair.append(InlineKeyboardButton(f"{icon} {cat} ({cnt})", callback_data=f"mng:cat:{cat}:0"))
+        if len(pair) == 2:
+            kb_rows.append(pair)
+            pair = []
+    if pair:
+        kb_rows.append(pair)
+
+    special: list[InlineKeyboardButton] = [
+        InlineKeyboardButton(f"🔴 نافد ومنخفض ({low_count})", callback_data="mng:cat:__low__:0"),
+    ]
+    if hidden_count:
+        special.append(InlineKeyboardButton(f"⚪ معطّل ({hidden_count})", callback_data="mng:cat:__off__:0"))
+    kb_rows.append(special)
+    text = (
+        f"🗂 **إدارة المنتجات ({total} منتج)**\n\n"
+        "اختر قسماً لتصفّح المنتجات والنقر على أي قطعة لتعديل سعرها أو كميتها:"
+    )
+    return text, InlineKeyboardMarkup(kb_rows)
+
+
+def _manage_products_page_view(db, category: str, page: int) -> tuple[str, InlineKeyboardMarkup]:
+    page = max(0, page)
+    q = db.query(Product)
+    if category == "__low__":
+        q = q.filter(Product.stock_qty <= 3).order_by(Product.stock_qty.asc(), Product.sku.asc())
+        title = "🔴 نافد ومنخفض المخزون (≤3)"
+    elif category == "__off__":
+        q = q.filter(Product.is_active.is_(False)).order_by(Product.sku.asc())
+        title = "⚪ المنتجات المعطّلة (المخفية)"
+    else:
+        q = q.filter(Product.category == category).order_by(Product.is_active.desc(), Product.stock_qty.asc(), Product.name.asc())
+        title = f"{_CAT_ICONS.get(category, '📦')} قسم {category}"
+
+    total = q.count()
+    total_pages = max(1, (total + _MANAGE_PAGE_SIZE - 1) // _MANAGE_PAGE_SIZE)
+    page = min(page, total_pages - 1)
+    items = q.offset(page * _MANAGE_PAGE_SIZE).limit(_MANAGE_PAGE_SIZE).all()
+
+    kb_rows: list[list[InlineKeyboardButton]] = []
+    for p in items:
+        dot = "⚪" if not p.is_active else ("🔴" if p.stock_qty <= 0 else ("🟠" if p.stock_qty <= 3 else "🟢"))
+        label = f"{dot} {p.name[:24]} | ${p.price_usd:g} [{p.stock_qty}]"
+        kb_rows.append([InlineKeyboardButton(label, callback_data=f"mng:item:{p.sku}")])
+
+    nav: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("◀️ السابق", callback_data=f"mng:cat:{category}:{page - 1}"))
+    nav.append(InlineKeyboardButton(f"{page + 1}/{total_pages}", callback_data=f"mng:cat:{category}:{page}"))
+    if page + 1 < total_pages:
+        nav.append(InlineKeyboardButton("التالي ▶️", callback_data=f"mng:cat:{category}:{page + 1}"))
+    if nav:
+        kb_rows.append(nav)
+    kb_rows.append([InlineKeyboardButton("🔙 كل الأقسام", callback_data="mng:home")])
+
+    if not items:
+        text = f"{title}\n\nلا توجد منتجات في هذه القائمة حالياً."
+    else:
+        text = (
+            f"**{title}** — ({total} منتج)\n"
+            "🟢 متوفر | 🟠 منخفض | 🔴 نافد | ⚪ مخفي\n"
+            "اضغط على أي قطعة لتعديل سعرها أو كميتها:"
+        )
+    return text, InlineKeyboardMarkup(kb_rows)
+
+
+def _manage_item_card(p: Product, back_cat: str | None = None, back_page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+    status_badge = "🟢 نشط (ظاهر للعملاء)" if p.is_active else "⚪ معطّل (مخفي)"
+    stock_badge = "🔴 نافد (0)" if p.stock_qty <= 0 else (f"🟠 {p.stock_qty} (منخفض)" if p.stock_qty <= 3 else f"🟢 {p.stock_qty}")
+    cat_key = back_cat or p.category
+    text = (
+        f"🔧 **{p.name}**\n"
+        f"• الكود: `{p.sku}` | الماركة: {p.brand}\n"
+        f"• القسم: {p.category}\n"
+        f"• الحالة: {status_badge}\n"
+        f"• السعر: **{_fmt_price(p.price_usd)}**\n"
+        f"• المخزون: **{stock_badge}**"
+    )
+    toggle_label = "👁 إخفاء" if p.is_active else "👁 إظهار"
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("➖ 5", callback_data=f"mng:st:{p.sku}:-5"),
+            InlineKeyboardButton("➖ 1", callback_data=f"mng:st:{p.sku}:-1"),
+            InlineKeyboardButton("➕ 1", callback_data=f"mng:st:{p.sku}:+1"),
+            InlineKeyboardButton("➕ 5", callback_data=f"mng:st:{p.sku}:+5"),
+        ],
+        [
+            InlineKeyboardButton("💰 تعديل السعر", callback_data=f"mng:ep:{p.sku}"),
+            InlineKeyboardButton("📦 تعيين الكمية", callback_data=f"mng:es:{p.sku}"),
+        ],
+        [
+            InlineKeyboardButton(toggle_label, callback_data=f"mng:tg:{p.sku}"),
+            InlineKeyboardButton("🔙 رجوع للقسم", callback_data=f"mng:cat:{cat_key}:{back_page}"),
+        ],
+    ])
+    return text, kb
+
+
+async def cmd_manage(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    context.user_data.pop("admin_edit", None)
+    with SessionLocal() as db:
+        text, kb = _manage_categories_view(db)
+    await update.effective_message.reply_text(text, parse_mode="Markdown", reply_markup=kb)
+
+
+async def _handle_manage_callback(update: Update, context: ContextTypes.DEFAULT_TYPE, db, data: str) -> None:
+    query = update.callback_query
+    if not _is_inventory_admin(update):
+        await query.answer("هذا الإجراء متاح للمدير فقط.", show_alert=True)
+        return
+
+    parts = data.split(":")
+    action = parts[1] if len(parts) >= 2 else ""
+
+    if action == "home":
+        context.user_data.pop("admin_edit", None)
+        text, kb = _manage_categories_view(db)
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
+        return
+
+    if action == "cancel":
+        pending = context.user_data.pop("admin_edit", None)
+        if pending:
+            prod = db.query(Product).filter(Product.sku == pending.get("sku")).first()
+            if prod:
+                card_text, card_kb = _manage_item_card(prod, pending.get("back_cat"), pending.get("back_page", 0))
+                await query.edit_message_text(card_text + "\n\nتم إلغاء التعديل.", parse_mode="Markdown", reply_markup=card_kb)
+                return
+        text, kb = _manage_categories_view(db)
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
+        return
+
+    if action == "cat" and len(parts) == 4:
+        context.user_data.pop("admin_edit", None)
+        cat = parts[2]
+        try:
+            page = int(parts[3])
+        except ValueError:
+            page = 0
+        context.user_data["manage_nav"] = {"cat": cat, "page": page}
+        text, kb = _manage_products_page_view(db, cat, page)
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
+        return
+
+    if len(parts) < 3:
+        return
+    sku = parts[2].strip().upper()
+    prod = db.query(Product).filter(Product.sku == sku).first()
+    if not prod:
+        await query.answer("المنتج غير موجود.", show_alert=True)
+        return
+
+    nav = context.user_data.get("manage_nav") or {}
+    back_cat = nav.get("cat")
+    back_page = nav.get("page", 0)
+
+    if action == "item":
+        context.user_data.pop("admin_edit", None)
+        text, kb = _manage_item_card(prod, back_cat, back_page)
+        await query.edit_message_text(text, parse_mode="Markdown", reply_markup=kb)
+        return
+
+    if action == "st" and len(parts) == 4:
+        try:
+            delta = int(parts[3])
+        except ValueError:
+            return
+        old_qty = prod.stock_qty
+        prod.stock_qty = max(0, prod.stock_qty + delta)
+        db.commit()
+        db.refresh(prod)
+        text, kb = _manage_item_card(prod, back_cat, back_page)
+        await query.edit_message_text(
+            text + f"\n\n✅ المخزون: {old_qty} ← **{prod.stock_qty}**",
+            parse_mode="Markdown",
+            reply_markup=kb,
+        )
+        return
+
+    if action == "tg":
+        prod.is_active = not prod.is_active
+        db.commit()
+        db.refresh(prod)
+        state_lbl = "ظاهر (نشط)" if prod.is_active else "مخفي (معطّل)"
+        text, kb = _manage_item_card(prod, back_cat, back_page)
+        await query.edit_message_text(
+            text + f"\n\n✅ الحالة الآن: **{state_lbl}**",
+            parse_mode="Markdown",
+            reply_markup=kb,
+        )
+        return
+
+    if action in ("ep", "es"):
+        mode = "price" if action == "ep" else "stock"
+        context.user_data["admin_edit"] = {
+            "mode": mode,
+            "sku": prod.sku,
+            "back_cat": back_cat,
+            "back_page": back_page,
+        }
+        cancel_kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("إلغاء التعديل", callback_data="mng:cancel")]
+        ])
+        if mode == "price":
+            prompt = (
+                f"💰 **تعديل سعر:** {prod.name} (`{prod.sku}`)\n"
+                f"السعر الحالي: **${prod.price_usd:g}**\n\n"
+                "أرسل السعر الجديد بالدولار كرقم فقط (مثال: `265` أو `49.5`):"
+            )
+        else:
+            prompt = (
+                f"📦 **تعيين كمية:** {prod.name} (`{prod.sku}`)\n"
+                f"الكمية الحالية: **{prod.stock_qty}**\n\n"
+                "أرسل الكمية الجديدة كرقم صحيح (مثال: `12` أو `0`):"
+            )
+        await query.edit_message_text(prompt, parse_mode="Markdown", reply_markup=cancel_kb)
+        return
+
+
+async def _handle_admin_edit_input(update: Update, context: ContextTypes.DEFAULT_TYPE, db, text: str) -> bool:
+    pending = context.user_data.get("admin_edit")
+    if not pending:
+        return False
+    if text.strip().lower() in ("إلغاء", "الغاء", "cancel", "/cancel"):
+        context.user_data.pop("admin_edit", None)
+        await update.message.reply_text("تم إلغاء التعديل.")
+        return True
+
+    sku = pending["sku"]
+    mode = pending["mode"]
+    prod = db.query(Product).filter(Product.sku == sku).first()
+    if not prod:
+        context.user_data.pop("admin_edit", None)
+        await update.message.reply_text("⚠️ المنتج لم يعد موجوداً.")
+        return True
+
+    cleaned = _normalize_number_text(text)
+    if mode == "price":
+        try:
+            new_price = round(float(cleaned), 2)
+        except ValueError:
+            await update.message.reply_text("⚠️ أدخل سعراً رقمياً صحيحاً (مثال: `265`) أو اكتب «إلغاء».", parse_mode="Markdown")
+            return True
+        if new_price <= 0:
+            await update.message.reply_text("⚠️ يجب أن يكون السعر أكبر من صفر.")
+            return True
+        old_price = float(prod.price_usd)
+        prod.price_usd = new_price
+        db.commit()
+        db.refresh(prod)
+        context.user_data.pop("admin_edit", None)
+        pct = abs(new_price - old_price) / old_price * 100 if old_price > 0 else 0
+        warn = f"\n⚠️ تنبيه: تغير السعر بنسبة **{pct:.0f}%**!" if pct >= 40 else ""
+        card_text, card_kb = _manage_item_card(prod, pending.get("back_cat"), pending.get("back_page", 0))
+        await update.message.reply_text(
+            card_text + f"\n\n✅ تم تحديث السعر: ${old_price:g} ← **{_fmt_price(new_price)}**{warn}",
+            parse_mode="Markdown",
+            reply_markup=card_kb,
+        )
+        return True
+
+    try:
+        new_qty = int(cleaned)
+    except ValueError:
+        await update.message.reply_text("⚠️ أدخل رقماً صحيحاً للكمية (مثال: `12` أو `0`) أو اكتب «إلغاء».", parse_mode="Markdown")
+        return True
+    if new_qty < 0:
+        await update.message.reply_text("⚠️ لا يمكن تعيين كمية سالبة.")
+        return True
+    old_qty = int(prod.stock_qty)
+    prod.stock_qty = new_qty
+    db.commit()
+    db.refresh(prod)
+    context.user_data.pop("admin_edit", None)
+    card_text, card_kb = _manage_item_card(prod, pending.get("back_cat"), pending.get("back_page", 0))
+    await update.message.reply_text(
+        card_text + f"\n\n✅ تم تحديث المخزون: {old_qty} ← **{new_qty}**",
+        parse_mode="Markdown",
+        reply_markup=card_kb,
+    )
+    return True
 
 
 async def cmd_find(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2087,6 +2413,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("template", cmd_template))
     app.add_handler(CommandHandler("export", cmd_export))
     app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(CommandHandler("manage", cmd_manage))
     app.add_handler(CommandHandler("find", cmd_find))
     app.add_handler(CommandHandler("price", cmd_price))
     app.add_handler(CommandHandler("stock", cmd_stock))
