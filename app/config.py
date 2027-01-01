@@ -14,6 +14,7 @@ class Settings(BaseSettings):
 
     telegram_bot_token: str = ""
     admin_chat_id: str = ""
+    admin_telegram_id: int = 0
     webhook_secret: str = ""
     public_webhook_url: str = ""
 

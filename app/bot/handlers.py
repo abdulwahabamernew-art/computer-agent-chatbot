@@ -1,6 +1,10 @@
 import logging
+import time
+from uuid import uuid4
+from io import BytesIO
 from telegram import (
     BotCommand,
+    InputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -17,12 +21,21 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from openpyxl import Workbook
 
 from app.ai.agent import agent, clear_conversation_history
 from app.config import settings
 from app.db.database import SessionLocal
 from app.db.models import Customer, Order
 from app.services import store_tools
+from app.services.inventory_sync import (
+    MAX_FILE_BYTES,
+    TEMPLATE_COLUMNS,
+    InventoryImportError,
+    import_products,
+    parse_inventory_file,
+    preview_inventory_import,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1115,6 +1128,155 @@ async def handle_voice_message(update: Update, context: ContextTypes.DEFAULT_TYP
         await _send_agent_reply(update, context, customer, reply)
 
 
+def _is_inventory_admin(update: Update) -> bool:
+    user = update.effective_user
+    chat = update.effective_chat
+    return bool(
+        settings.admin_telegram_id
+        and user is not None
+        and user.id == settings.admin_telegram_id
+        and chat is not None
+        and chat.type == "private"
+    )
+
+
+def _build_inventory_template() -> BytesIO:
+    workbook = Workbook()
+    products = workbook.active
+    products.title = "products"
+    products.append(list(TEMPLATE_COLUMNS))
+    products.freeze_panes = "A2"
+    products.auto_filter.ref = products.dimensions
+
+    instructions = workbook.create_sheet("instructions")
+    instructions.append(["ملاحظات تعبئة الملف"])
+    instructions.append(["الأعمدة المطلوبة: sku, name, brand, category, price_usd, stock_qty"])
+    instructions.append(["السعر بالدولار فقط، والكمية رقم صحيح غير سالب."])
+    instructions.append(["الأعمدة الاختيارية الفارغة لا تمسح القيم الحالية للمنتج."])
+    instructions.append(["استخدم SKU ثابتًا وفريدًا لكل منتج؛ لا تغيّره بين الملفات."])
+    instructions.append(["اترك specs_json فارغًا أو أدخل كائن JSON صالحًا مثل {\"ram\": \"16GB\"}."])
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return output
+
+
+async def cmd_template(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    template = _build_inventory_template()
+    await update.effective_message.reply_document(
+        document=InputFile(template, filename="products_template.xlsx"),
+        caption="قالب استيراد المنتجات. املأ ورقة products ثم أرسل الملف إلى هذه المحادثة للمراجعة.",
+    )
+
+
+async def handle_inventory_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    if message is None or message.document is None:
+        return
+    if not _is_inventory_admin(update):
+        await message.reply_text("رفع ملفات المنتجات متاح لحساب المدير فقط وفي محادثة خاصة.")
+        return
+
+    document = message.document
+    filename = document.file_name or ""
+    if not filename.lower().endswith((".xlsx", ".csv")):
+        await message.reply_text("أرسل ملفًا بصيغة .xlsx أو .csv فقط. استخدم /template لتنزيل القالب.")
+        return
+    if document.file_size and document.file_size > MAX_FILE_BYTES:
+        await message.reply_text("حجم الملف أكبر من الحد المسموح (5 MB).")
+        return
+
+    try:
+        telegram_file = await context.bot.get_file(document.file_id)
+        content = bytes(await telegram_file.download_as_bytearray())
+        rows = parse_inventory_file(filename, content)
+        added, updated = preview_inventory_import(rows)
+    except InventoryImportError as exc:
+        await message.reply_text(str(exc))
+        return
+    except Exception:
+        logger.exception("Failed to read administrator inventory file.")
+        await message.reply_text("تعذرت قراءة الملف أو الاتصال بقاعدة البيانات. لم يتم تغيير أي منتج؛ حاول مرة أخرى.")
+        return
+
+    request_id = uuid4().hex
+    context.user_data["pending_inventory_import"] = {
+        "request_id": request_id,
+        "rows": rows,
+        "created_at": time.time(),
+        "filename": filename[:100],
+    }
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ تأكيد التحديث", callback_data=f"inventory_import:{request_id}:confirm"),
+            InlineKeyboardButton("إلغاء", callback_data=f"inventory_import:{request_id}:cancel"),
+        ]
+    ])
+    sample_lines = [
+        f"• {row['sku']} — {row['name'].replace(chr(10), ' ')[:60]} | ${row['price_usd']:g} | كمية: {row['stock_qty']}"
+        for row in rows[:5]
+    ]
+    sample = "\n".join(sample_lines)
+    if len(rows) > 5:
+        sample += f"\n… و{len(rows) - 5} منتجات أخرى"
+    await message.reply_text(
+        f"معاينة الملف: {filename[:100]}\n"
+        f"عدد المنتجات: {len(rows)}\n"
+        f"جديد: {added} | سيتم تحديثه: {updated}\n\n"
+        f"أول المنتجات:\n{sample}\n\n"
+        "لم تُحفظ أي تغييرات بعد. راجع الملف ثم أكّد الاستيراد.",
+        reply_markup=keyboard,
+    )
+
+
+async def handle_inventory_import_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if query is None:
+        return
+    if not _is_inventory_admin(update):
+        await query.answer("هذا الإجراء متاح للمدير فقط.", show_alert=True)
+        return
+
+    await query.answer()
+    pending = context.user_data.get("pending_inventory_import")
+    parts = (query.data or "").split(":")
+    request_id = parts[1] if len(parts) == 3 else ""
+    action = parts[2] if len(parts) == 3 else ""
+    if not pending or pending.get("request_id") != request_id:
+        await query.edit_message_text("هذه المعاينة قديمة أو غير موجودة. أرسل الملف من جديد.")
+        return
+
+    if action == "cancel":
+        context.user_data.pop("pending_inventory_import", None)
+        await query.edit_message_text("تم إلغاء الاستيراد؛ لم يتم تغيير قاعدة البيانات.")
+        return
+
+    if action != "confirm" or time.time() - pending.get("created_at", 0) > 900:
+        context.user_data.pop("pending_inventory_import", None)
+        await query.edit_message_text("انتهت صلاحية معاينة الملف. أرسل الملف من جديد.")
+        return
+
+    try:
+        added, updated = import_products(pending["rows"])
+    except Exception:
+        context.user_data.pop("pending_inventory_import", None)
+        logger.exception("Administrator inventory import failed.")
+        await query.edit_message_text("فشل الاستيراد ولم تُعتمد الدفعة. راجع سجلات الخدمة أو أعد المحاولة.")
+        return
+
+    context.user_data.pop("pending_inventory_import", None)
+    await query.edit_message_text(
+        f"اكتمل تحديث قاعدة البيانات بنجاح.\n"
+        f"منتجات جديدة: {added}\n"
+        f"منتجات محدّثة: {updated}\n"
+        f"الإجمالي: {added + updated}"
+    )
+
+
 async def cmd_tabs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "⌨️ تم إظهار التبويبات السفلية. يمكنك إخفاؤها في أي وقت بالضغط على «🔽 إخفاء التبويبات».",
@@ -1136,8 +1298,11 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("offers", cmd_offers))
     app.add_handler(CommandHandler("clear", cmd_clear))
     app.add_handler(CommandHandler("resume", cmd_resume))
+    app.add_handler(CommandHandler("template", cmd_template))
     app.add_handler(CommandHandler("tabs", cmd_tabs))
+    app.add_handler(CallbackQueryHandler(handle_inventory_import_callback, pattern=r"^inventory_import:[a-f0-9]{32}:(confirm|cancel)$"))
     app.add_handler(CallbackQueryHandler(handle_callback))
+    app.add_handler(MessageHandler(filters.Document.ALL, handle_inventory_document))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice_message))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_message))
     return app

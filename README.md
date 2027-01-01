@@ -61,6 +61,7 @@ python run_polling.py
 |---|---|
 | `DATABASE_URL` | رابط Neon بصيغة `postgresql://...` (يُحوَّل تلقائيًا إلى `postgresql+psycopg://`) |
 | `TELEGRAM_BOT_TOKEN` | توكن البوت من BotFather |
+| `ADMIN_TELEGRAM_ID` | معرّف حساب Telegram الرقمي المصرّح له برفع واستيراد المنتجات |
 | `GEMINI_API_KEY` | مفتاح Google Gemini |
 | `GEMINI_MODEL` | افتراضيًا `gemini-2.5-flash` |
 | `WEBHOOK_SECRET` | سرّية التحقق من طلبات Webhook |
@@ -74,5 +75,10 @@ python run_polling.py
 ### مسارات الخدمة
 - `GET /health` — فحص جاهزية الخدمة، ويرجع `{"status":"ok"}`.
 - `POST /webhook` — يستقبل تحديثات Telegram ويمررها إلى البوت. عند ضبط `WEBHOOK_SECRET`، يجب أن تتضمن الطلبات ترويسة Telegram السرية الصحيحة؛ وإلا يرفض التطبيق الطلب.
+
+### استيراد المنتجات عبر Telegram
+- اضبط `ADMIN_TELEGRAM_ID` على معرّف المستخدم الرقمي للمدير. أرسل `/template` للبوت لتنزيل ملف Excel النموذجي.
+- املأ الأعمدة المطلوبة: `sku`, `name`, `brand`, `category`, `price_usd`, `stock_qty`. الأعمدة الاختيارية تدعم الفئة الفرعية والضمان والوصف والمواصفات وحالة المنتج.
+- أرسل ملف `.xlsx` أو `.csv` إلى البوت من محادثة خاصة، راجع المعاينة ثم اضغط تأكيد. المطابقة والتحديث يتمان حسب `sku`، وتبقى الحقول الاختيارية الفارغة كما هي للمنتجات الموجودة.
 
 > **ملاحظة:** استخدم دائمًا `psycopg[binary]` وPython 3.12، ولا ترفع ملفات `.env` أو `.env.render` أو `.venv`.
