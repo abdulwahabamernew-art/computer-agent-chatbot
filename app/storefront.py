@@ -340,6 +340,7 @@ def _layout(
   .guide-tile {{ display:block; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; text-decoration:none; color:var(--ink); transition:border-color .15s, transform .12s; box-shadow:var(--shadow); }}
   .guide-tile:hover {{ border-color:var(--brand); transform:translateY(-2px); }}
   .guide-tile.active {{ border-color:var(--brand); background:var(--badge-bg); }}
+  .guide-panel-inline {{ grid-column:1 / -1; scroll-margin-top:84px; }}
   .guide-tile .ico {{ font-size:26px; display:block; margin-bottom:6px; }}
   .guide-tile b {{ font-size:14.5px; display:block; margin-bottom:3px; }}
   .spec-list {{ margin:8px 0 0; padding-right:18px; }}
@@ -941,27 +942,19 @@ async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
     candidates.sort(key=lambda p: (-_score_product_for_profile(p, profile), float(p.price_usd)))
     recs = candidates[:8]
 
-    tiles = "".join(
-        f'<a class="guide-tile{" active" if key == use else ""}" href="/store/guide?use={key}{("&budget=" + quote(budget)) if budget else ""}">'
-        f'<span class="ico">{cfg["icon"]}</span>'
-        f'<b>{html.escape(cfg["title"])}</b>'
-        f'<span class="muted">{html.escape(cfg["short"])}</span></a>'
-        for key, cfg in GUIDE_PROFILES.items()
+    spec_items = "".join(f"<li>{html.escape(s)}</li>" for s in profile["specs"])
+    wa_consult = html.escape(
+        f"https://wa.me/{_WHATSAPP_NUMBER}?text=" + quote(f"مرحباً {settings.store_name}، أريد استشارة لاختيار جهاز مناسب لـ: {profile['title']}")
     )
 
     budget_pills = "".join(
-        f'<a class="pill{" active" if budget == bval else ""}" href="/store/guide?use={use}{("&budget=" + bval) if bval else ""}">{blbl}</a>'
+        f'<a class="pill{" active" if budget == bval else ""}" href="/store/guide?use={use}{("&budget=" + bval) if bval else ""}#guide-result">{blbl}</a>'
         for bval, blbl in [
             ("", "كل الميزانيات"),
             ("eco", "اقتصادي (حتى $450)"),
             ("mid", "متوسط ($450 – $950)"),
             ("pro", "احترافي (أكثر من $950)"),
         ]
-    )
-
-    spec_items = "".join(f"<li>{html.escape(s)}</li>" for s in profile["specs"])
-    wa_consult = html.escape(
-        f"https://wa.me/{_WHATSAPP_NUMBER}?text=" + quote(f"مرحباً {settings.store_name}، أريد استشارة لاختيار جهاز مناسب لـ: {profile['title']}")
     )
 
     rec_cards = ""
@@ -989,25 +982,40 @@ async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
   </div>
 </div>"""
 
+    inline_details_html = f"""<div id="guide-result" class="guide-panel-inline">
+  <div class="panel" style="border-color:var(--brand);margin-top:4px">
+    <h2 style="margin-top:0">{profile["icon"]} {html.escape(profile["title"])}</h2>
+    <p style="margin:6px 0">{html.escape(profile["summary"])}</p>
+    <b style="font-size:14px">المواصفات الموصى بها:</b>
+    <ul class="spec-list">{spec_items}</ul>
+    <div class="row" style="margin-top:12px">
+      <a class="btn btn-green" href="{wa_consult}" target="_blank" rel="noopener">💬 استشر فريقنا مجاناً عبر واتساب</a>
+      <a class="btn btn-gray" href="/store?category=Laptops&group=brand">📂 تصفّح اللابتوبات حسب الشركة</a>
+    </div>
+  </div>
+  <div class="pills">{budget_pills}</div>
+  <div class="section-head" style="margin-top:8px"><h2>✨ أفضل الترشيحات المتوفرة لك ({len(recs)})</h2></div>
+  <div class="grid" style="margin-bottom:10px">{rec_cards or '<div class="panel">لا توجد أجهزة ضمن هذا النطاق السعري حالياً — جرّب اختيار «كل الميزانيات» أو استشرنا عبر واتساب.</div>'}</div>
+</div>"""
+
+    # Render each tile and inject the active profile's details IMMEDIATELY below it
+    grid_items_html = []
+    for key, cfg in GUIDE_PROFILES.items():
+        is_act = key == use
+        arrow = "▼ مفتوح أدناه" if is_act else "اضغط للعرض"
+        grid_items_html.append(
+            f'<a class="guide-tile{" active" if is_act else ""}" href="/store/guide?use={key}{("&budget=" + quote(budget)) if budget else ""}#guide-result">'
+            f'<span class="ico">{cfg["icon"]}</span>'
+            f'<b>{html.escape(cfg["title"])}</b>'
+            f'<span class="muted">{html.escape(cfg["short"])} • {arrow}</span></a>'
+        )
+        if is_act:
+            grid_items_html.append(inline_details_html)
+
     body = f"""
 <h1>🧭 مساعد اختيار الجهاز المناسب</h1>
-<p class="muted" style="margin-top:0">اختر مجال استخدامك، وسنوضّح لك المواصفات المناسبة ونرشّح لك أفضل الأجهزة المتوفرة لدينا فوراً:</p>
-<div class="guide-grid">{tiles}</div>
-
-<div class="panel" style="border-color:var(--brand)">
-  <h2 style="margin-top:0">{profile["icon"]} {html.escape(profile["title"])}</h2>
-  <p style="margin:6px 0">{html.escape(profile["summary"])}</p>
-  <b style="font-size:14px">المواصفات الموصى بها:</b>
-  <ul class="spec-list">{spec_items}</ul>
-  <div class="row" style="margin-top:12px">
-    <a class="btn btn-green" href="{wa_consult}" target="_blank" rel="noopener">💬 استشر فريقنا مجاناً عبر واتساب</a>
-    <a class="btn btn-gray" href="/store?category=Laptops&group=brand">📂 تصفّح اللابتوبات حسب الشركة</a>
-  </div>
-</div>
-
-<div class="pills">{budget_pills}</div>
-<div class="section-head"><h2>✨ أفضل الترشيحات المتوفرة لك ({len(recs)})</h2></div>
-<div class="grid">{rec_cards or '<div class="panel">لا توجد أجهزة ضمن هذا النطاق السعري حالياً — جرّب اختيار «كل الميزانيات» أو استشرنا عبر واتساب.</div>'}</div>
+<p class="muted" style="margin-top:0">اختر مجال استخدامك، وستظهر لك المواصفات المناسبة وأفضل الأجهزة المتوفرة <b>تحته مباشرةً</b>:</p>
+<div class="guide-grid">{"".join(grid_items_html)}</div>
 """
     return HTMLResponse(_layout(
         f"مساعد الاختيار: {profile['title']}",
