@@ -473,7 +473,7 @@ async def admin_products(
     <select name="category" required>{add_cat_opts}</select>
     <input type="number" step="0.01" min="0" name="price_usd" required placeholder="السعر ($)" style="width:100px">
     <input type="number" step="1" min="0" name="stock_qty" required value="5" placeholder="الكمية" style="width:90px">
-    <input type="number" step="1" min="0" name="warranty_months" value="12" placeholder="الضمان (شهر)" style="width:110px">
+    <input type="number" step="1" min="0" name="warranty_months" value="0" placeholder="الضمان (شهر - اختياري)" style="width:130px">
     <input type="text" name="description" placeholder="وصف مختصر (اختياري)" style="min-width:240px">
     <button type="submit">إضافة المنتج</button>
   </form>
@@ -501,7 +501,7 @@ async def admin_add_product(
     category: str = Form(...),
     price_usd: float = Form(...),
     stock_qty: int = Form(...),
-    warranty_months: int = Form(12),
+    warranty_months: int = Form(0),
     description: str = Form(""),
     username: str = Depends(require_admin),
 ):
@@ -608,7 +608,7 @@ async def admin_edit_product_save(
     subcategory: str = Form(""),
     price_usd: float = Form(...),
     stock_qty: int = Form(...),
-    warranty_months: int = Form(12),
+    warranty_months: int = Form(0),
     is_active: int = Form(1),
     description: str = Form(""),
     specs_json: str = Form("{}"),

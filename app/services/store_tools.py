@@ -693,7 +693,7 @@ def create_product_admin(
     category: str,
     price_usd: float,
     stock_qty: int,
-    warranty_months: int = 12,
+    warranty_months: int = 0,
     description: str = "",
 ) -> dict:
     sku_clean = sku.strip().upper()

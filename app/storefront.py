@@ -288,7 +288,7 @@ async def store_home(request: Request, q: str = "", category: str = "", in_stock
       {stock_badge}
     </div>
     <h3><a href="/store/item/{sku_esc}">{html.escape(p.name)}</a></h3>
-    <div class="muted">{html.escape(p.brand)} • كود: {sku_esc} • ضمان {p.warranty_months} شهر</div>
+    <div class="muted">{html.escape(p.brand)} • كود: {sku_esc}</div>
   </div>
   <div>
     <div class="price" style="margin-bottom:8px">{_fmt_price_html(p.price_usd)}</div>
@@ -359,7 +359,7 @@ async def store_item_detail(sku: str, request: Request):
 <div class="panel">
   <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
   <h1 style="margin-top:8px">{html.escape(p.name)}</h1>
-  <div class="muted">الماركة: {html.escape(p.brand)} | الكود: <b>{html.escape(p.sku)}</b> | الضمان: {p.warranty_months} شهراً | الحالة: {avail_txt}</div>
+  <div class="muted">الماركة: {html.escape(p.brand)} | الكود: <b>{html.escape(p.sku)}</b> | الحالة: {avail_txt}</div>
   <div class="price" style="font-size:24px;margin:14px 0">{_fmt_price_html(p.price_usd)}</div>
   <p>{html.escape(p.description or 'لا يوجد وصف تفصيلي إضافي.')}</p>
   {action}

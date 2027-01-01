@@ -29,7 +29,7 @@ class Product(Base):
     subcategory: Mapped[str] = mapped_column(String(80), index=True, default="")
     price_usd: Mapped[float] = mapped_column(Float, nullable=False)
     stock_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    warranty_months: Mapped[int] = mapped_column(Integer, nullable=False, default=12)
+    warranty_months: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     description: Mapped[str] = mapped_column(Text, default="")
     specs_json: Mapped[dict] = mapped_column(JSON, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
