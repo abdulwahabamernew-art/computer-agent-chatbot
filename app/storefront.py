@@ -300,13 +300,16 @@ def _layout(
     --shadow:0 2px 10px rgba(0,0,0,.3);
   }}
   * {{ box-sizing:border-box; }}
+  html, body {{ width:100%; max-width:100%; overflow-x:clip; }}
+  img {{ max-width:100%; }}
   body {{ font-family:"IBM Plex Sans Arabic", system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.55; -webkit-font-smoothing:antialiased; }}
-  header {{ background:var(--header); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; }}
-  .topbar {{ max-width:1200px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:14px; }}
-  .logo {{ display:flex; align-items:center; gap:10px; font-size:17px; font-weight:700; color:var(--ink); text-decoration:none; line-height:1.2; flex-shrink:0; }}
-  .logo img {{ width:40px; height:40px; border-radius:9px; object-fit:cover; background:#000; border:1px solid var(--line); }}
-  .logo small {{ display:block; font-size:11px; font-weight:400; color:var(--muted); }}
-  nav {{ display:flex; align-items:center; gap:14px; }}
+  header {{ background:var(--header); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; width:100%; }}
+  .topbar {{ max-width:1200px; width:100%; margin:0 auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; }}
+  .logo {{ display:flex; align-items:center; gap:10px; font-size:17px; font-weight:700; color:var(--ink); text-decoration:none; line-height:1.2; min-width:0; }}
+  .logo > span {{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
+  .logo img {{ width:40px; height:40px; flex-shrink:0; border-radius:9px; object-fit:cover; background:#000; border:1px solid var(--line); }}
+  .logo small {{ display:block; font-size:11px; font-weight:400; color:var(--muted); overflow:hidden; text-overflow:ellipsis; }}
+  nav {{ display:flex; align-items:center; gap:12px; flex-shrink:0; }}
   .desktop-nav {{ display:flex; gap:18px; align-items:center; }}
   .nav-link {{ color:var(--link); text-decoration:none; font-weight:500; font-size:14px; white-space:nowrap; transition:color .14s; }}
   .nav-link:hover {{ color:var(--link-hover); }}
@@ -321,16 +324,16 @@ def _layout(
   .theme-btn.active {{ border-color:var(--ink); transform:scale(1.1); }}
   .user-pill {{ background:var(--surface); color:var(--ink); padding:4px 10px; border-radius:999px; font-size:12px; font-weight:500; border:1px solid var(--line); }}
   .guest-pill {{ display:none; }}
-  .wrap {{ max-width:1200px; margin:0 auto; padding:24px 20px 44px; }}
-  h1 {{ font-size:24px; font-weight:700; margin:0 0 8px; letter-spacing:-.01em; }}
-  h2 {{ font-size:18px; font-weight:700; margin:0; }}
-  .hero {{ background:var(--card); border:1px solid var(--line); border-radius:16px; padding:22px 24px; margin-bottom:18px; box-shadow:var(--shadow); }}
+  .wrap {{ max-width:1200px; width:100%; margin:0 auto; padding:24px 20px 44px; }}
+  h1 {{ font-size:24px; font-weight:700; margin:0 0 8px; letter-spacing:-.01em; overflow-wrap:anywhere; }}
+  h2 {{ font-size:18px; font-weight:700; margin:0; overflow-wrap:anywhere; }}
+  .hero {{ background:var(--card); border:1px solid var(--line); border-radius:16px; padding:22px 24px; margin-bottom:18px; box-shadow:var(--shadow); max-width:100%; }}
   .hero-sub {{ color:var(--muted); font-size:14px; margin:0 0 14px; }}
   .hero-form {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }}
-  .hero-form input[type=search] {{ flex:1; min-width:220px; padding:11px 14px; font-size:14px; }}
-  .panel {{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; margin-bottom:16px; box-shadow:var(--shadow); }}
-  .grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(248px, 1fr)); gap:16px; }}
-  .card {{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:14px; display:flex; flex-direction:column; justify-content:space-between; gap:12px; transition:border-color .15s, transform .15s; box-shadow:var(--shadow); }}
+  .hero-form input[type=search] {{ flex:1 1 200px; min-width:0; max-width:100%; padding:11px 14px; font-size:14px; }}
+  .panel {{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; margin-bottom:16px; box-shadow:var(--shadow); max-width:100%; overflow-wrap:anywhere; }}
+  .grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(248px, 1fr)); gap:16px; width:100%; }}
+  .card {{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:14px; display:flex; flex-direction:column; justify-content:space-between; gap:12px; transition:border-color .15s, transform .15s; box-shadow:var(--shadow); min-width:0; overflow-wrap:anywhere; }}
   .card:hover {{ border-color:#3b4252; transform:translateY(-2px); }}
   [data-theme="light"] .card:hover {{ border-color:#cbd5e1; }}
   .prod-media {{ height:158px; border-radius:10px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; margin-bottom:12px; }}
@@ -412,20 +415,45 @@ def _layout(
   footer strong {{ color:var(--ink); }}
   @media (max-width: 760px) {{
     .desktop-nav {{ display:none !important; }}
-    .mobile-nav {{ display:flex; }}
-    .wrap {{ padding:14px 12px 92px; }}
-    .hero {{ padding:16px; }}
-    .mini-grid {{ display:flex; overflow-x:auto; scroll-snap-type:x mandatory; gap:10px; padding-bottom:6px; -webkit-overflow-scrolling:touch; }}
-    .mini-card {{ min-width:190px; max-width:190px; scroll-snap-align:start; flex:0 0 auto; }}
-    .pills {{ flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; -webkit-overflow-scrolling:touch; }}
+    .mobile-nav {{ display:flex; width:100%; max-width:100vw; }}
+    .topbar {{ padding:10px 12px; gap:8px; flex-wrap:wrap; }}
+    .logo {{ font-size:15px; gap:8px; flex:1 1 auto; }}
+    .logo img {{ width:34px; height:34px; }}
+    .logo small {{ font-size:10px; }}
+    nav {{ gap:7px; flex-wrap:wrap; justify-content:flex-end; max-width:100%; }}
+    .nav-cart {{ padding:5px 9px; font-size:12px; gap:5px; }}
+    .cart-count {{ padding:0 6px; font-size:11px; min-width:18px; }}
+    .theme-switch {{ padding:3px; gap:3px; }}
+    .theme-btn {{ width:18px; height:18px; }}
+    .user-pill {{ font-size:11px; padding:3px 8px; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
+    .wrap {{ padding:12px 12px 92px; width:100%; max-width:100%; overflow-x:clip; }}
+    .hero {{ padding:14px; border-radius:14px; }}
+    .hero-form {{ gap:8px; }}
+    .hero-form input[type=search] {{ flex:1 1 100%; width:100%; min-width:0; }}
+    .hero-form button, .hero-form .btn {{ flex:1 1 auto; padding:9px 12px; font-size:13px; }}
+    .panel {{ padding:14px; }}
+    .panel input[type=text], .panel input[type=search] {{ min-width:0 !important; width:100%; max-width:100%; }}
+    table {{ display:block; width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }}
+    .mini-grid {{ display:flex; width:100%; max-width:100%; overflow-x:auto; scroll-snap-type:x mandatory; gap:10px; padding-bottom:6px; -webkit-overflow-scrolling:touch; }}
+    .mini-card {{ min-width:184px; max-width:184px; scroll-snap-align:start; flex:0 0 auto; }}
+    .pills {{ width:100%; max-width:100%; flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; -webkit-overflow-scrolling:touch; }}
     .pill {{ flex:0 0 auto; white-space:nowrap; }}
     .fab-wrap {{ bottom:72px; left:12px; }}
-    .grid {{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }}
-    .card {{ padding:10px; gap:8px; }}
-    .prod-media {{ height:118px; margin-bottom:8px; }}
-    .card h3 {{ font-size:13px; }}
-    .price {{ font-size:15px; }}
+    .grid {{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; width:100%; }}
+    .guide-grid {{ grid-template-columns:minmax(0, 1fr); gap:10px; }}
+    .card {{ padding:10px; gap:8px; min-width:0; }}
+    .card-meta {{ flex-wrap:wrap; font-size:11px; }}
+    .prod-media {{ height:114px; margin-bottom:8px; }}
+    .card h3 {{ font-size:12.5px; }}
+    .price {{ font-size:14.5px; word-break:break-word; }}
     .card-actions {{ grid-template-columns:1fr; gap:6px; }}
+    .item-hero-media {{ max-width:100%; height:220px; }}
+    .section-head {{ margin:20px 0 10px; }}
+  }}
+  @media (max-width: 440px) {{
+    .logo small {{ display:none; }}
+    .logo {{ font-size:14px; }}
+    .user-pill {{ max-width:100%; }}
   }}
 </style>
 </head>
