@@ -1,0 +1,629 @@
+"""Customer-facing web storefront (/store) with Telegram magic-link login.
+
+Completely separate from /admin:
+  - Guests can browse active products, search, filter, view details, bundles, offers, and policies.
+  - Logged-in customers (via signed link from Telegram /web) share the exact same
+    cart, orders, tracking timeline, and CSAT feedback with the Telegram bot.
+  - Customers can NEVER view inactive products, other customers' data, or any /admin route.
+"""
+
+import hashlib
+import hmac
+import html
+import logging
+import os
+import secrets
+import time
+from urllib.parse import quote
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+from app.config import settings
+from app.db.database import SessionLocal
+from app.db.models import Customer, Policy, Product
+from app.services import store_tools
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/store", tags=["storefront"])
+
+SESSION_COOKIE = "store_session"
+MAGIC_TTL_SECONDS = 3600       # 1 hour for login links sent in Telegram
+SESSION_TTL_SECONDS = 604800   # 7 days for logged-in browser session
+
+_CAT_LABELS = {
+    "Laptops": "💻 لابتوبات",
+    "Components": "🧩 قطع تجميع",
+    "Monitors": "🖥 شاشات",
+    "Networking": "🌐 شبكات",
+    "Cameras": "📹 كاميرات مراقبة",
+    "Cable": "🔌 كابلات وسويتشات",
+    "Accessories": "🎧 إكسسوارات",
+}
+
+_FALLBACK_EPHEMERAL_SECRET = secrets.token_urlsafe(32)
+
+
+def _signing_key() -> bytes:
+    """Derive a stable HMAC key from configured server secrets."""
+    raw = (settings.webhook_secret or settings.telegram_bot_token or _FALLBACK_EPHEMERAL_SECRET).strip()
+    return hashlib.sha256(f"storefront-v1:{raw}".encode("utf-8")).digest()
+
+
+def create_signed_token(telegram_user_id: str, ttl_seconds: int = MAGIC_TTL_SECONDS) -> str:
+    exp = int(time.time()) + ttl_seconds
+    payload = f"{telegram_user_id}:{exp}"
+    sig = hmac.new(_signing_key(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def verify_signed_token(token: str) -> str | None:
+    """Return telegram_user_id if token is validly signed and unexpired, else None."""
+    if not token:
+        return None
+    parts = token.split(":")
+    if len(parts) != 3:
+        return None
+    tg_id, exp_str, sig = parts
+    if not tg_id or not exp_str.isdigit():
+        return None
+    if int(exp_str) < int(time.time()):
+        return None
+    payload = f"{tg_id}:{exp_str}"
+    expected = hmac.new(_signing_key(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return tg_id
+
+
+def get_public_base_url() -> str:
+    base = (os.getenv("WEBHOOK_URL", "") or settings.public_webhook_url or "").strip().rstrip("/")
+    return base or "https://computer-agent-chatbot.onrender.com"
+
+
+def _fmt_price_html(price_usd: float) -> str:
+    base = f"${float(price_usd):,.2f}"
+    rate = float(settings.usd_to_yer_rate or 0)
+    if rate > 0:
+        yer = round(float(price_usd) * rate)
+        return f'{base} <span class="muted">(≈ {yer:,} ر.ي)</span>'
+    return base
+
+
+def _get_current_customer(request: Request, db) -> Customer | None:
+    token = request.cookies.get(SESSION_COOKIE, "")
+    tg_id = verify_signed_token(token)
+    if not tg_id:
+        return None
+    return db.query(Customer).filter(Customer.telegram_user_id == tg_id).first()
+
+
+def _redirect(path: str, ok: str = "", error: str = "") -> RedirectResponse:
+    if error:
+        sep = "&" if "?" in path else "?"
+        return RedirectResponse(url=f"{path}{sep}error={quote(error)}", status_code=303)
+    if ok:
+        sep = "&" if "?" in path else "?"
+        return RedirectResponse(url=f"{path}{sep}ok={quote(ok)}", status_code=303)
+    return RedirectResponse(url=path, status_code=303)
+
+
+def _alerts_html(request: Request) -> str:
+    err = request.query_params.get("error", "")
+    ok_msg = request.query_params.get("ok", "")
+    out = ""
+    if err:
+        out += f'<div class="alert err">{html.escape(err)}</div>'
+    if ok_msg:
+        out += f'<div class="alert ok">{html.escape(ok_msg)}</div>'
+    return out
+
+
+def _layout(title: str, body: str, customer: Customer | None, cart_count: int = 0) -> str:
+    user_html = (
+        f'<span class="user-pill">👤 {html.escape(customer.full_name or "عميل")}</span> '
+        f'<a class="nav-link" href="/store/logout">خروج</a>'
+        if customer
+        else '<span class="guest-pill">للدخول أرسل <code>/web</code> للبوت</span>'
+    )
+    cart_badge = f" ({cart_count})" if cart_count > 0 else ""
+    return f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)} — {html.escape(settings.store_name)}</title>
+<style>
+  :root {{ --brand:#2557ff; --brand-dark:#1a41c7; --bg:#f5f7fc; --card:#ffffff; --ink:#172033; --muted:#667085; --line:#e4e9f2; }}
+  * {{ box-sizing:border-box; }}
+  body {{ font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.5; }}
+  header {{ background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; }}
+  .topbar {{ max-width:1180px; margin:0 auto; padding:12px 18px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }}
+  .logo {{ font-size:20px; font-weight:800; color:var(--ink); text-decoration:none; }}
+  nav {{ display:flex; flex-wrap:wrap; gap:12px; align-items:center; }}
+  .nav-link {{ color:var(--brand); text-decoration:none; font-weight:600; font-size:14px; white-space:nowrap; }}
+  .nav-link:hover {{ text-decoration:underline; }}
+  .user-pill {{ background:#e8f0ff; color:#1a41c7; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }}
+  .guest-pill {{ background:#f2f4f7; color:#475467; padding:3px 10px; border-radius:999px; font-size:12px; }}
+  .wrap {{ max-width:1180px; margin:0 auto; padding:20px 18px 40px; }}
+  h1 {{ font-size:24px; margin:4px 0 12px; }}
+  h2 {{ font-size:18px; margin:20px 0 10px; }}
+  .panel {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:16px; box-shadow:0 2px 6px rgba(16,24,40,.04); }}
+  .grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:14px; }}
+  .card {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; box-shadow:0 2px 6px rgba(16,24,40,.04); }}
+  .card h3 {{ font-size:16px; margin:0 0 4px; }}
+  .card h3 a {{ color:var(--ink); text-decoration:none; }}
+  .card h3 a:hover {{ color:var(--brand); }}
+  .price {{ font-size:18px; font-weight:800; color:var(--brand-dark); }}
+  .muted {{ color:var(--muted); font-size:12px; }}
+  .badge {{ display:inline-block; background:#eef2ff; color:#1e40af; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; }}
+  .badge-ok {{ background:#e7f8ec; color:#14632e; }}
+  .badge-low {{ background:#fff4e0; color:#9a5b00; }}
+  .badge-out {{ background:#ffe9e9; color:#a11c1c; }}
+  .pills {{ display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 18px; }}
+  .pill {{ padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:#fff; color:var(--ink); text-decoration:none; font-size:13px; font-weight:600; }}
+  .pill.active {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
+  button, .btn {{ display:inline-block; background:var(--brand); color:#fff; border:0; border-radius:9px; padding:8px 14px; font-size:13px; font-weight:700; cursor:pointer; text-decoration:none; text-align:center; }}
+  button:hover, .btn:hover {{ background:var(--brand-dark); }}
+  button:disabled {{ background:#cbd5e1; cursor:not-allowed; }}
+  .btn-gray {{ background:#667085; }}
+  .btn-green {{ background:#14632e; }}
+  .btn-red {{ background:#b42318; }}
+  input[type=text], input[type=search], select, textarea {{ padding:8px 10px; border:1px solid #cbd5e1; border-radius:9px; font-family:inherit; font-size:14px; }}
+  table {{ width:100%; border-collapse:collapse; background:#fff; border-radius:12px; overflow:hidden; border:1px solid var(--line); margin-bottom:18px; }}
+  th, td {{ padding:10px 12px; border-bottom:1px solid var(--line); text-align:right; font-size:14px; vertical-align:top; }}
+  th {{ background:#f2f5ff; }}
+  .alert {{ padding:10px 14px; border-radius:10px; margin-bottom:14px; font-size:14px; }}
+  .alert.ok {{ background:#e7f8ec; color:#14632e; }}
+  .alert.err {{ background:#ffe9e9; color:#8a1c1c; }}
+  .row {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
+  footer {{ margin-top:34px; padding:16px 0; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
+</style>
+</head>
+<body>
+<header><div class="topbar">
+  <a class="logo" href="/store">💻 {html.escape(settings.store_name)}</a>
+  <nav>
+    <a class="nav-link" href="/store">المنتجات</a>
+    <a class="nav-link" href="/store/bundles">🎁 الباقات</a>
+    <a class="nav-link" href="/store/policies">❓ السياسات</a>
+    <a class="nav-link" href="/store/cart">🛒 سلتي{cart_badge}</a>
+    <a class="nav-link" href="/store/orders">📦 طلباتي</a>
+    {user_html}
+  </nav>
+</div></header>
+<div class="wrap">
+{body}
+<footer>{html.escape(settings.store_name)} — تطوير النظام: <strong style="color:#172033">م عبدالوهاب عامر</strong></footer>
+</div>
+</body></html>"""
+
+
+def _cart_count(db, customer: Customer | None) -> int:
+    if not customer:
+        return 0
+    return sum(int(it["qty"]) for it in store_tools.view_cart(db, customer).get("items", []))
+
+
+@router.get("/login", include_in_schema=False)
+async def store_login(t: str = "", request: Request = None):
+    tg_id = verify_signed_token(t)
+    if not tg_id:
+        return _redirect("/store", error="رابط الدخول غير صالح أو منتهي الصلاحية. أرسل /web في بوت تيليجرام للحصول على رابط جديد.")
+    with SessionLocal() as db:
+        store_tools.get_or_create_customer(db, tg_id)
+    session_token = create_signed_token(tg_id, ttl_seconds=SESSION_TTL_SECONDS)
+    resp = _redirect("/store", ok="تم تسجيل دخولك بنجاح! سلتك وطلباتك متزامنة الآن مع تيليجرام.")
+    is_https = request is not None and request.url.scheme == "https"
+    resp.set_cookie(
+        SESSION_COOKIE,
+        session_token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+    )
+    return resp
+
+
+@router.get("/logout", include_in_schema=False)
+async def store_logout():
+    resp = _redirect("/store", ok="تم تسجيل الخروج بنجاح.")
+    resp.delete_cookie(SESSION_COOKIE)
+    return resp
+
+
+@router.get("", response_class=HTMLResponse)
+@router.get("/", response_class=HTMLResponse, include_in_schema=False)
+async def store_home(request: Request, q: str = "", category: str = "", in_stock: int = 0):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        cc = _cart_count(db, customer)
+        all_cats = sorted({
+            r[0] for r in db.query(Product.category).filter(Product.is_active.is_(True)).distinct().all() if r[0]
+        })
+        query = db.query(Product).filter(Product.is_active.is_(True))
+        if category:
+            query = query.filter(Product.category == category)
+        if in_stock:
+            query = query.filter(Product.stock_qty > 0)
+        if q.strip():
+            like = f"%{q.strip()}%"
+            query = query.filter(
+                (Product.name.ilike(like)) | (Product.brand.ilike(like)) | (Product.sku.ilike(like)) | (Product.description.ilike(like))
+            )
+        products = query.order_by(Product.stock_qty.desc(), Product.category.asc(), Product.name.asc()).all()
+
+    pills = f'<a class="pill{" active" if not category else ""}" href="/store">الكل</a>'
+    for c in all_cats:
+        lbl = _CAT_LABELS.get(c, c)
+        pills += f'<a class="pill{" active" if c == category else ""}" href="/store?category={quote(c)}">{html.escape(lbl)}</a>'
+
+    cards = ""
+    for p in products:
+        if p.stock_qty <= 0:
+            stock_badge = '<span class="badge badge-out">نفد مؤقتاً</span>'
+            add_btn = '<button disabled>غير متوفر</button>'
+        elif p.stock_qty <= 3:
+            stock_badge = f'<span class="badge badge-low">متبقي {p.stock_qty} فقط</span>'
+            add_btn = (
+                f'<form method="post" action="/store/cart/add">'
+                f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
+                f'<button type="submit">➕ أضف للسلة</button></form>'
+            )
+        else:
+            stock_badge = f'<span class="badge badge-ok">متوفر ({p.stock_qty})</span>'
+            add_btn = (
+                f'<form method="post" action="/store/cart/add">'
+                f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
+                f'<button type="submit">➕ أضف للسلة</button></form>'
+            )
+        sku_esc = html.escape(p.sku)
+        cards += f"""<div class="card">
+  <div>
+    <div class="row" style="justify-content:space-between;margin-bottom:6px">
+      <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
+      {stock_badge}
+    </div>
+    <h3><a href="/store/item/{sku_esc}">{html.escape(p.name)}</a></h3>
+    <div class="muted">{html.escape(p.brand)} • كود: {sku_esc} • ضمان {p.warranty_months} شهر</div>
+  </div>
+  <div>
+    <div class="price" style="margin-bottom:8px">{_fmt_price_html(p.price_usd)}</div>
+    <div class="row" style="justify-content:space-between">
+      {add_btn}
+      <a class="nav-link" href="/store/item/{sku_esc}">التفاصيل</a>
+    </div>
+  </div>
+</div>"""
+
+    guest_banner = (
+        ""
+        if customer
+        else '<div class="panel" style="background:#eef4ff;border-color:#c7d7fe">'
+             '👋 <b>مرحباً بك في متجرنا الإلكتروني!</b> يمكنك تصفح كل المنتجات والأسعار بحرية. '
+             'لإضافة منتجات للسلة وإتمام الطلب ومتابعة طلباتك، افتح بوت تيليجرام وأرسل <b><code>/web</code></b> لتحصل على رابط دخول فوري بحسابك.'
+             '</div>'
+    )
+    body = f"""
+<h1>تصفّح المنتجات ({len(products)})</h1>
+{_alerts_html(request)}
+{guest_banner}
+<form method="get" action="/store" class="row" style="margin-bottom:8px">
+  <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، راوتر، كاميرا، أو كود SKU..." style="flex:1;min-width:220px">
+  {'<input type="hidden" name="category" value="' + html.escape(category) + '">' if category else ''}
+  <label style="font-size:13px"><input type="checkbox" name="in_stock" value="1"{' checked' if in_stock else ''}> المتوفر فقط</label>
+  <button type="submit">بحث</button>
+</form>
+<div class="pills">{pills}</div>
+<div class="grid">{cards or '<div class="panel">لا توجد منتجات مطابقة لبحثك حالياً.</div>'}</div>
+"""
+    return HTMLResponse(_layout("المتجر", body, customer, cc))
+
+
+@router.get("/item/{sku}", response_class=HTMLResponse)
+async def store_item_detail(sku: str, request: Request):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        cc = _cart_count(db, customer)
+        p = db.query(Product).filter(Product.sku == sku.strip().upper(), Product.is_active.is_(True)).first()
+    if not p:
+        return _redirect("/store", error="المنتج غير موجود أو غير متاح حالياً.")
+
+    specs_rows = ""
+    if isinstance(p.specs_json, dict) and p.specs_json:
+        for k, v in p.specs_json.items():
+            specs_rows += f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>"
+
+    if p.stock_qty > 0:
+        action = (
+            f'<form method="post" action="/store/cart/add" class="row">'
+            f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
+            f'<input type="hidden" name="next" value="/store/item/{html.escape(p.sku)}">'
+            f'<button type="submit">➕ أضف للسلة</button>'
+            f'<a class="btn btn-gray" href="/store/cart">عرض السلة</a></form>'
+        )
+    else:
+        action = '<span class="badge badge-out">نفد من المخزون حالياً</span>'
+
+    body = f"""
+<p><a class="nav-link" href="/store">→ العودة للمنتجات</a></p>
+{_alerts_html(request)}
+<div class="panel">
+  <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
+  <h1 style="margin-top:8px">{html.escape(p.name)}</h1>
+  <div class="muted">الماركة: {html.escape(p.brand)} | الكود: <b>{html.escape(p.sku)}</b> | الضمان: {p.warranty_months} شهراً | المتوفر: {p.stock_qty}</div>
+  <div class="price" style="font-size:24px;margin:14px 0">{_fmt_price_html(p.price_usd)}</div>
+  <p>{html.escape(p.description or 'لا يوجد وصف تفصيلي إضافي.')}</p>
+  {action}
+</div>
+{f'<h2>المواصفات التقنية</h2><table>{specs_rows}</table>' if specs_rows else ''}
+"""
+    return HTMLResponse(_layout(p.name, body, customer, cc))
+
+
+@router.get("/bundles", response_class=HTMLResponse)
+async def store_bundles(request: Request):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        cc = _cart_count(db, customer)
+        bundles = store_tools.get_bundles(db).get("bundles", [])
+        offers = store_tools.get_offers(db)
+
+    b_html = ""
+    for b in bundles:
+        items_li = "".join(
+            f"<li><a class=\"nav-link\" href=\"/store/item/{html.escape(it['sku'])}\">{html.escape(it['name'])}</a> — {_fmt_price_html(it['price_usd'])}</li>"
+            for it in b.get("items", [])
+        )
+        b_html += f"""<div class="panel">
+  <h2 style="margin-top:0">{html.escape(b['name'])}</h2>
+  {f'<p class="muted" style="margin-top:0">{html.escape(b["note"])}</p>' if b.get("note") else ''}
+  <ul>{items_li}</ul>
+  <div class="price">الإجمالي التقديري: {_fmt_price_html(b['total_usd'])}</div>
+</div>"""
+
+    low_html = "".join(
+        f'<div class="card"><div><h3><a href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"])}</a></h3>'
+        f'<div class="muted">متبقي {p["stock_qty"]} فقط</div></div>'
+        f'<div class="price">{_fmt_price_html(p["price_usd"])}</div></div>'
+        for p in (offers.get("low_stock") or [])[:6]
+    )
+    body = f"""
+<h1>🎁 الباقات الجاهزة وعروض اليوم</h1>
+{b_html or '<div class="panel">لا توجد باقات متاحة حالياً.</div>'}
+<h2>🔥 قاربت على النفاد</h2>
+<div class="grid">{low_html or '<div class="panel">لا توجد عروض نافدة حالياً.</div>'}</div>
+"""
+    return HTMLResponse(_layout("الباقات والعروض", body, customer, cc))
+
+
+@router.get("/policies", response_class=HTMLResponse)
+async def store_policies(request: Request):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        cc = _cart_count(db, customer)
+        policies = db.query(Policy).order_by(Policy.topic.asc()).all()
+    cards = "".join(
+        f'<div class="panel"><h2 style="margin-top:0">{html.escape(p.title)}</h2><p>{html.escape(p.content)}</p></div>'
+        for p in policies
+    )
+    body = f"<h1>❓ السياسات والأسئلة الشائعة</h1>{cards or '<div class=\"panel\">لا توجد سياسات مسجّلة.</div>'}"
+    return HTMLResponse(_layout("السياسات", body, customer, cc))
+
+
+@router.get("/cart", response_class=HTMLResponse)
+async def store_cart(request: Request):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        if not customer:
+            body = (
+                "<h1>🛒 سلة المشتريات</h1>"
+                '<div class="panel">لعرض سلتك وإتمام الطلب، افتح بوت تيليجرام وأرسل الأمر <b><code>/web</code></b> '
+                "لتحصل على رابط دخول آمن ومباشر بحسابك (بدون كلمة سر!).</div>"
+            )
+            return HTMLResponse(_layout("السلة", body, None, 0))
+        cart = store_tools.view_cart(db, customer)
+        cc = sum(int(it["qty"]) for it in cart.get("items", []))
+        saved_name = customer.full_name or ""
+        saved_phone = customer.phone or ""
+        saved_city = customer.city or ""
+
+    items = cart.get("items", [])
+    rows = "".join(
+        f"<tr><td><a class=\"nav-link\" href=\"/store/item/{html.escape(it['sku'])}\">{html.escape(it['name'])}</a><br>"
+        f"<span class=\"muted\">{html.escape(it['sku'])}</span></td>"
+        f"<td>{_fmt_price_html(it['unit_price_usd'])}</td><td>{it['qty']}</td>"
+        f"<td><b>{_fmt_price_html(it['subtotal_usd'])}</b></td>"
+        f"<td><form method=\"post\" action=\"/store/cart/remove\">"
+        f"<input type=\"hidden\" name=\"sku\" value=\"{html.escape(it['sku'])}\">"
+        f"<button type=\"submit\" class=\"btn-red\">حذف</button></form></td></tr>"
+        for it in items
+    )
+    checkout_html = (
+        f"""<div class="panel">
+  <h2 style="margin-top:0">✅ إتمام الطلب</h2>
+  <form method="post" action="/store/checkout" style="display:grid;gap:10px;max-width:520px">
+    <label>الاسم الكامل:<br><input type="text" name="customer_name" required value="{html.escape(saved_name)}" style="width:100%"></label>
+    <label>رقم الهاتف:<br><input type="text" name="phone" required value="{html.escape(saved_phone)}" style="width:100%"></label>
+    <label>المدينة:<br><input type="text" name="city" required value="{html.escape(saved_city)}" style="width:100%"></label>
+    <label>ملاحظات (اختياري):<br><textarea name="notes" rows="2" style="width:100%"></textarea></label>
+    <button type="submit" class="btn-green">تأكيد الطلب ({_fmt_price_html(cart['total_usd']).replace('<span class="muted">', '').replace('</span>', '')})</button>
+  </form>
+</div>"""
+        if items
+        else '<div class="panel">سلتك فارغة حالياً — <a class="nav-link" href="/store">تصفّح المنتجات</a>.</div>'
+    )
+    body = f"""
+<h1>🛒 سلة المشتريات ({cc})</h1>
+{_alerts_html(request)}
+{f'<table><tr><th>المنتج</th><th>السعر</th><th>الكمية</th><th>الإجمالي</th><th>إجراء</th></tr>{rows}</table>' if items else ''}
+{checkout_html}
+"""
+    return HTMLResponse(_layout("السلة", body, customer, cc))
+
+
+@router.post("/cart/add", include_in_schema=False)
+async def store_cart_add(
+    request: Request,
+    sku: str = Form(...),
+    qty: int = Form(1),
+    next: str = Form("/store/cart"),
+):
+    safe_next = next if next.startswith("/store") else "/store/cart"
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        if not customer:
+            return _redirect("/store", error="أرسل /web في بوت تيليجرام للدخول بحسابك وإضافة المنتجات للسلة.")
+        res = store_tools.add_to_cart(db, customer, sku, max(1, qty))
+    if not res.get("ok"):
+        return _redirect(safe_next, error=res.get("error", "تعذرت الإضافة للسلة."))
+    return _redirect(safe_next, ok=f"تمت إضافة {sku} إلى سلتك.")
+
+
+@router.post("/cart/remove", include_in_schema=False)
+async def store_cart_remove(request: Request, sku: str = Form(...)):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        if not customer:
+            return _redirect("/store", error="يرجى تسجيل الدخول عبر /web في تيليجرام.")
+        store_tools.remove_from_cart(db, customer, sku)
+    return _redirect("/store/cart", ok=f"تم حذف {sku} من سلتك.")
+
+
+@router.post("/checkout", include_in_schema=False)
+async def store_checkout(
+    request: Request,
+    customer_name: str = Form(...),
+    phone: str = Form(...),
+    city: str = Form(...),
+    notes: str = Form(""),
+):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        if not customer:
+            return _redirect("/store", error="يرجى تسجيل الدخول عبر /web في تيليجرام.")
+        res = store_tools.create_order_from_cart(
+            db, customer, customer_name.strip(), phone.strip(), city.strip(), notes.strip()
+        )
+        tg_id = customer.telegram_user_id
+
+    if not res.get("ok"):
+        return _redirect("/store/cart", error=res.get("error", "تعذر إنشاء الطلب."))
+
+    # Notify customer & admin on Telegram (best effort; never fails checkout)
+    from app.main import tg_app
+
+    if tg_app is not None:
+        order_code = res["order_code"]
+        items_txt = "\n".join(
+            f"• {it['name']} ({it['sku']}) × {it['qty']} = ${it.get('subtotal_usd', it.get('unit_price_usd', 0) * it['qty'])}"
+            for it in res.get("items", [])
+        )
+        try:
+            await tg_app.bot.send_message(
+                chat_id=tg_id,
+                text=(
+                    f"🧾 تم استلام طلبك من الموقع بنجاح!\n"
+                    f"رقم الطلب: {order_code}\n"
+                    f"الإجمالي: ${res['total_usd']}\n\n{items_txt}\n\n"
+                    "يمكنك تتبع طلبك في أي وقت من /orders أو من صفحة طلباتي في الموقع."
+                ),
+            )
+        except Exception as exc:
+            logger.warning("Storefront: failed customer receipt for %s: %s", order_code, exc)
+        if settings.admin_chat_id:
+            try:
+                admin_kb = InlineKeyboardMarkup([
+                    [
+                        InlineKeyboardButton("✅ تأكيد", callback_data=f"ord:{order_code}:confirmed"),
+                        InlineKeyboardButton("🚚 تم الشحن", callback_data=f"ord:{order_code}:shipped"),
+                        InlineKeyboardButton("📬 تم التوصيل", callback_data=f"ord:{order_code}:delivered"),
+                        InlineKeyboardButton("❌ إلغاء", callback_data=f"ord:{order_code}:cancelled"),
+                    ]
+                ])
+                await tg_app.bot.send_message(
+                    chat_id=settings.admin_chat_id,
+                    text=(
+                        f"🌐 طلب جديد من الموقع: {order_code}\n"
+                        f"العميل: {res['customer_name']}\n"
+                        f"الهاتف: {res['phone']}\n"
+                        f"المدينة: {res['city']}\n"
+                        f"الإجمالي: ${res['total_usd']}\n{items_txt}"
+                    ),
+                    reply_markup=admin_kb,
+                )
+            except Exception as exc:
+                logger.warning("Storefront: failed admin notify for %s: %s", order_code, exc)
+
+    return _redirect("/store/orders", ok=f"تم استلام طلبك بنجاح! رقم الطلب: {res['order_code']}")
+
+
+@router.get("/orders", response_class=HTMLResponse)
+async def store_orders(request: Request):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        if not customer:
+            body = (
+                "<h1>📦 طلباتي</h1>"
+                '<div class="panel">لعرض طلباتك وتتبعها، افتح بوت تيليجرام وأرسل الأمر <b><code>/web</code></b> '
+                "لتحصل على رابط دخول آمن ومباشر بحسابك.</div>"
+            )
+            return HTMLResponse(_layout("طلباتي", body, None, 0))
+        cc = _cart_count(db, customer)
+        orders = store_tools.list_customer_orders(db, customer, limit=25).get("orders", [])
+        details = [
+            store_tools.get_order_tracking(db, o["order_code"], customer=customer)
+            for o in orders
+        ]
+
+    cards = ""
+    for d in details:
+        if not d.get("ok"):
+            continue
+        code = html.escape(d["order_code"])
+        timeline = "".join(
+            f"<li><span class=\"muted\">{html.escape((ev.get('at') or '')[:16].replace('T', ' '))}</span> — {html.escape(ev['status_ar'])}</li>"
+            for ev in (d.get("timeline") or [])
+        )
+        rate_html = ""
+        if d.get("status") == "delivered":
+            rate_html = (
+                f'<form method="post" action="/store/orders/{code}/rate" class="row" style="margin-top:10px">'
+                f'<span class="muted">قيّم تجربتك:</span>'
+                + "".join(
+                    f'<button type="submit" name="rating" value="{s}" style="background:#f59e0b;padding:4px 9px">{s}⭐</button>'
+                    for s in range(1, 6)
+                )
+                + "</form>"
+            )
+        cards += f"""<div class="panel">
+  <div class="row" style="justify-content:space-between">
+    <b>طلب <code>{code}</code></b>
+    <span class="badge">{html.escape(d['status_ar'])}</span>
+  </div>
+  <div class="muted" style="margin:4px 0">الإجمالي: <b>{_fmt_price_html(d['total_usd'])}</b></div>
+  <ul>{timeline}</ul>
+  {rate_html}
+</div>"""
+
+    body = f"""
+<h1>📦 طلباتي ({len(orders)})</h1>
+{_alerts_html(request)}
+{cards or '<div class="panel">لا توجد طلبات مسجّلة حتى الآن — <a class="nav-link" href="/store">ابدأ التسوق</a>.</div>'}
+"""
+    return HTMLResponse(_layout("طلباتي", body, customer, cc))
+
+
+@router.post("/orders/{order_code}/rate", include_in_schema=False)
+async def store_rate_order(order_code: str, request: Request, rating: int = Form(...)):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        if not customer:
+            return _redirect("/store", error="يرجى تسجيل الدخول عبر /web في تيليجرام.")
+        res = store_tools.submit_order_feedback(db, customer, order_code, rating)
+    if not res.get("ok"):
+        return _redirect("/store/orders", error=res.get("error", "تعذر حفظ التقييم."))
+    return _redirect("/store/orders", ok=f"شكراً جزيلاً! تم تسجيل تقييمك ({rating}/5) للطلب {order_code}.")

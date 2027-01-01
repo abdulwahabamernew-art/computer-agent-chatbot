@@ -7,6 +7,7 @@ from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from telegram import Update
 
 from app.admin_panel import router as admin_router
+from app.storefront import router as store_router
 from app.bot.handlers import build_application
 from app.config import settings
 from app.db.database import SessionLocal, init_db
@@ -64,6 +65,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.store_name, lifespan=lifespan)
 app.include_router(admin_router)
+app.include_router(store_router)
 
 
 @app.get("/")

@@ -562,7 +562,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         if cart.get("items"):
             reminder_lines.append(
-                f"🛒 لديك **{len(cart['items'])}** منتج في سلتك بإجمالي **{_fmt_price(cart['subtotal_usd'])}**."
+                f"🛒 لديك **{len(cart['items'])}** منتج في سلتك بإجمالي **{_fmt_price(cart['total_usd'])}**."
             )
             quick_buttons.append([InlineKeyboardButton("🛒 إكمال سلتي", callback_data="action:cart")])
 
@@ -573,7 +573,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if open_orders:
             latest = open_orders[0]
             reminder_lines.append(
-                f"📦 آخر طلب مفتوح: **`{latest['order_code']}`** — {latest['status_label']}"
+                f"📦 آخر طلب مفتوح: **`{latest['order_code']}`** — {latest['status_ar']}"
             )
             quick_buttons.append([
                 InlineKeyboardButton(f"📍 تتبع {latest['order_code']}", callback_data=f"track:{latest['order_code']}")
@@ -2389,6 +2389,35 @@ async def handle_inventory_undo_callback(update: Update, context: ContextTypes.D
     await query.edit_message_text(_format_undo_result(res))
 
 
+async def cmd_web(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Send a personal, time-limited magic login link to the customer storefront (/store)."""
+    chat = update.effective_chat
+    user = update.effective_user
+    if chat is None or user is None:
+        return
+    if chat.type != "private":
+        await update.effective_message.reply_text("🔒 لحماية حسابك، أرسل `/web` في محادثة خاصة مع البوت للحصول على رابط الدخول.", parse_mode="Markdown")
+        return
+    from app.storefront import create_signed_token, get_public_base_url
+
+    with SessionLocal() as db:
+        store_tools.get_or_create_customer(db, str(user.id), user.full_name or "", user.username or "")
+
+    token = create_signed_token(str(user.id))
+    login_url = f"{get_public_base_url()}/store/login?t={token}"
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🌐 فتح متجر الويب بحسابي", url=login_url)]
+    ])
+    await update.effective_message.reply_text(
+        f"🌐 **متجر {settings.store_name} على الويب**\n\n"
+        "اضغط الزر أدناه للدخول مباشرةً بحسابك (صالح لمدة ساعة واحدة):\n"
+        "• سلتك وطلباتك **متزامنة تلقائياً** بين الموقع وتيليجرام.\n"
+        "• لا تشارك هذا الرابط الشخصي مع أي شخص.",
+        parse_mode="Markdown",
+        reply_markup=kb,
+    )
+
+
 async def cmd_tabs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "⌨️ تم إظهار التبويبات السفلية. يمكنك إخفاؤها في أي وقت بالضغط على «🔽 إخفاء التبويبات».",
@@ -2422,6 +2451,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("undo", cmd_undo))
     app.add_handler(CommandHandler("wizard", cmd_wizard))
     app.add_handler(CommandHandler("faq", cmd_faq))
+    app.add_handler(CommandHandler("web", cmd_web))
     app.add_handler(CommandHandler("tabs", cmd_tabs))
     app.add_handler(CallbackQueryHandler(handle_inventory_import_callback, pattern=r"^inventory_import:[a-f0-9]{32}:(confirm|cancel)$"))
     app.add_handler(CallbackQueryHandler(handle_inventory_undo_callback, pattern=r"^inventory_undo:\d+$"))
