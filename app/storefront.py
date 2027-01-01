@@ -1024,49 +1024,57 @@ def _extract_quick_specs(p: Product) -> str:
 
 
 @router.get("/guide", response_class=HTMLResponse)
-async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
-    if use not in GUIDE_PROFILES:
-        use = "ai_eng"
-    profile = GUIDE_PROFILES[use]
+async def store_guide(request: Request, use: str = "", budget: str = ""):
+    active_use = use.strip() if use.strip() in GUIDE_PROFILES else ""
+    profile = GUIDE_PROFILES.get(active_use) if active_use else None
 
     with SessionLocal() as db:
         customer = _get_current_customer(request, db)
         cc = _cart_count(db, customer)
-        all_active = db.query(Product).filter(Product.is_active.is_(True), Product.stock_qty > 0).all()
+        all_active = (
+            db.query(Product).filter(Product.is_active.is_(True), Product.stock_qty > 0).all()
+            if profile
+            else []
+        )
 
-    candidates = [p for p in all_active if p.category in profile["categories"] or _score_product_for_profile(p, profile) >= 8]
-    if budget == "eco":
-        candidates = [p for p in candidates if float(p.price_usd) <= 450]
-    elif budget == "mid":
-        candidates = [p for p in candidates if 450 < float(p.price_usd) <= 950]
-    elif budget == "pro":
-        candidates = [p for p in candidates if float(p.price_usd) > 950]
-
-    candidates.sort(key=lambda p: (-_score_product_for_profile(p, profile), float(p.price_usd)))
-    recs = candidates[:8]
-
-    spec_items = "".join(f"<li>{html.escape(s)}</li>" for s in profile["specs"])
-    wa_consult = html.escape(
-        f"https://wa.me/{_WHATSAPP_NUMBER}?text=" + quote(f"مرحباً {settings.store_name}، أريد استشارة لاختيار جهاز مناسب لـ: {profile['title']}")
-    )
-
-    budget_pills = "".join(
-        f'<a class="pill{" active" if budget == bval else ""}" href="/store/guide?use={use}{("&budget=" + bval) if bval else ""}#guide-result">{blbl}</a>'
-        for bval, blbl in [
-            ("", "كل الميزانيات"),
-            ("eco", "اقتصادي (حتى $450)"),
-            ("mid", "متوسط ($450 – $950)"),
-            ("pro", "احترافي (أكثر من $950)"),
+    inline_details_html = ""
+    if profile:
+        candidates = [
+            p for p in all_active
+            if p.category in profile["categories"] or _score_product_for_profile(p, profile) >= 8
         ]
-    )
+        if budget == "eco":
+            candidates = [p for p in candidates if float(p.price_usd) <= 450]
+        elif budget == "mid":
+            candidates = [p for p in candidates if 450 < float(p.price_usd) <= 950]
+        elif budget == "pro":
+            candidates = [p for p in candidates if float(p.price_usd) > 950]
 
-    rec_cards = ""
-    for p in recs:
-        sku_esc = html.escape(p.sku)
-        quick = _extract_quick_specs(p)
-        wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
-        status_html = '<span class="status-dot dot-low"><i></i>كمية محدودة</span>' if p.stock_qty <= 3 else '<span class="status-dot dot-ok"><i></i>متوفر</span>'
-        rec_cards += f"""<div class="card">
+        candidates.sort(key=lambda p: (-_score_product_for_profile(p, profile), float(p.price_usd)))
+        recs = candidates[:8]
+
+        spec_items = "".join(f"<li>{html.escape(s)}</li>" for s in profile["specs"])
+        wa_consult = html.escape(
+            f"https://wa.me/{_WHATSAPP_NUMBER}?text=" + quote(f"مرحباً {settings.store_name}، أريد استشارة لاختيار جهاز مناسب لـ: {profile['title']}")
+        )
+
+        budget_pills = "".join(
+            f'<a class="pill{" active" if budget == bval else ""}" href="/store/guide?use={active_use}{("&budget=" + bval) if bval else ""}#guide-result">{blbl}</a>'
+            for bval, blbl in [
+                ("", "كل الميزانيات"),
+                ("eco", "اقتصادي (حتى $450)"),
+                ("mid", "متوسط ($450 – $950)"),
+                ("pro", "احترافي (أكثر من $950)"),
+            ]
+        )
+
+        rec_cards = ""
+        for p in recs:
+            sku_esc = html.escape(p.sku)
+            quick = _extract_quick_specs(p)
+            wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
+            status_html = '<span class="status-dot dot-low"><i></i>كمية محدودة</span>' if p.stock_qty <= 3 else '<span class="status-dot dot-ok"><i></i>متوفر</span>'
+            rec_cards += f"""<div class="card">
   <div>
     <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url, subcategory=p.subcategory or "", sku=p.sku)}</a>
     <div class="card-meta">
@@ -1085,9 +1093,12 @@ async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
   </div>
 </div>"""
 
-    inline_details_html = f"""<div id="guide-result" class="guide-panel-inline">
+        inline_details_html = f"""<div id="guide-result" class="guide-panel-inline">
   <div class="panel" style="border-color:var(--brand);margin-top:4px">
-    <h2 style="margin-top:0">{profile["icon"]} {html.escape(profile["title"])}</h2>
+    <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:6px">
+      <h2 style="margin:0">{profile["icon"]} {html.escape(profile["title"])}</h2>
+      <a class="btn btn-outline" href="/store/guide" style="padding:6px 12px;font-size:12.5px">✕ إغلاق والعودة للخيارات</a>
+    </div>
     <p style="margin:6px 0">{html.escape(profile["summary"])}</p>
     <b style="font-size:14px">المواصفات الموصى بها:</b>
     <ul class="spec-list">{spec_items}</ul>
@@ -1099,15 +1110,19 @@ async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
   <div class="pills">{budget_pills}</div>
   <div class="section-head" style="margin-top:8px"><h2>✨ أفضل الترشيحات المتوفرة لك ({len(recs)})</h2></div>
   <div class="grid" style="margin-bottom:10px">{rec_cards or '<div class="panel">لا توجد أجهزة ضمن هذا النطاق السعري حالياً — جرّب اختيار «كل الميزانيات» أو استشرنا عبر واتساب.</div>'}</div>
+  <div style="text-align:center;margin:10px 0 6px">
+    <a class="btn btn-outline" href="/store/guide">▲ إغلاق هذا التبويب وعرض باقي الخيارات</a>
+  </div>
 </div>"""
 
-    # Render each tile and inject the active profile's details IMMEDIATELY below it
+    # Render each tile: clicking an open tile closes it (/store/guide); clicking a closed tile opens it below
     grid_items_html = []
     for key, cfg in GUIDE_PROFILES.items():
-        is_act = key == use
-        arrow = "▼ مفتوح أدناه" if is_act else "اضغط للعرض"
+        is_act = key == active_use
+        tile_href = "/store/guide" if is_act else f"/store/guide?use={key}{('&budget=' + quote(budget)) if budget else ''}#guide-result"
+        arrow = "▲ اضغط للإغلاق" if is_act else "▼ اضغط للعرض"
         grid_items_html.append(
-            f'<a class="guide-tile{" active" if is_act else ""}" href="/store/guide?use={key}{("&budget=" + quote(budget)) if budget else ""}#guide-result">'
+            f'<a class="guide-tile{" active" if is_act else ""}" href="{tile_href}">'
             f'<span class="ico">{cfg["icon"]}</span>'
             f'<b>{html.escape(cfg["title"])}</b>'
             f'<span class="muted">{html.escape(cfg["short"])} • {arrow}</span></a>'
@@ -1117,15 +1132,21 @@ async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
 
     body = f"""
 <h1>🧭 مساعد اختيار الجهاز المناسب</h1>
-<p class="muted" style="margin-top:0">اختر مجال استخدامك، وستظهر لك المواصفات المناسبة وأفضل الأجهزة المتوفرة <b>تحته مباشرةً</b>:</p>
+<p class="muted" style="margin-top:0">اختر مجال استخدامك، وستظهر لك المواصفات المناسبة وأفضل الأجهزة المتوفرة <b>تحته مباشرةً</b> — ويمكنك الضغط على نفس الخيار أو زر «إغلاق» للرجوع إلى باقي الخيارات في أي وقت:</p>
 <div class="guide-grid">{"".join(grid_items_html)}</div>
 """
+    page_title = f"مساعد الاختيار: {profile['title']}" if profile else "مساعد اختيار الجهاز المناسب"
+    page_desc = (
+        f"اختر الجهاز الأنسب لـ {profile['title']} مع ترشيحات حقيقية من {settings.store_name}"
+        if profile
+        else f"اختر مجال استخدامك وسيساعدك متجر {settings.store_name} في اختيار الجهاز والمواصفات الأنسب لك"
+    )
     return HTMLResponse(_layout(
-        f"مساعد الاختيار: {profile['title']}",
+        page_title,
         body,
         customer,
         cc,
-        description=f"اختر الجهاز الأنسب لـ {profile['title']} مع ترشيحات حقيقية من {settings.store_name}",
+        description=page_desc,
     ))
 
 
