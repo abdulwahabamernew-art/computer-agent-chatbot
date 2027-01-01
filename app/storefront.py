@@ -203,7 +203,15 @@ def _layout(
   .alert.ok {{ background:#e7f8ec; color:#14632e; }}
   .alert.err {{ background:#ffe9e9; color:#8a1c1c; }}
   .row {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
-  footer {{ margin-top:34px; padding:16px 0; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
+  .fab-wrap {{ position:fixed; left:16px; bottom:16px; display:flex; flex-direction:column; gap:8px; z-index:30; }}
+  .fab {{ display:flex; align-items:center; gap:6px; padding:10px 14px; border-radius:999px; color:#fff; text-decoration:none; font-size:13px; font-weight:700; box-shadow:0 4px 12px rgba(0,0,0,.18); }}
+  .fab-wa {{ background:#16a34a; }}
+  .fab-tg {{ background:#229ed9; }}
+  .mini-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; margin-bottom:16px; }}
+  .mini-card {{ background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:6px; box-shadow:0 1px 4px rgba(16,24,40,.04); }}
+  .section-head {{ display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px; }}
+  .section-head h2 {{ margin:0; }}
+  footer {{ margin-top:34px; padding:16px 0 70px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
 </style>
 </head>
 <body>
@@ -224,6 +232,10 @@ def _layout(
   <div style="margin-bottom:6px">📞 خدمة العملاء: <a class="nav-link" href="tel:777729304" dir="ltr">777729304</a> &nbsp;|&nbsp; <a class="nav-link" href="tel:771499499" dir="ltr">771499499</a></div>
   {html.escape(settings.store_name)} — تطوير النظام: <strong style="color:#172033">م عبدالوهاب عامر</strong>
 </footer>
+</div>
+<div class="fab-wrap">
+  <a class="fab fab-wa" href="https://wa.me/{_WHATSAPP_NUMBER}?text={quote('مرحباً ' + settings.store_name + '، أرغب بالاستفسار عن منتج.')}" target="_blank" rel="noopener">💬 واتساب</a>
+  <a class="fab fab-tg" href="https://t.me/my_comp_store_bot" target="_blank" rel="noopener">🤖 البوت</a>
 </div>
 </body></html>"""
 
@@ -296,6 +308,10 @@ async def store_home(
         else:
             query = query.order_by(Product.stock_qty.desc(), Product.category.asc(), Product.name.asc())
         products = query.all()
+        show_showcase = not q.strip() and not category and not in_stock and not sort
+        best_sellers = store_tools.get_best_sellers(db, limit=4).get("products", []) if show_showcase else []
+        low_offers = (store_tools.get_offers(db).get("low_stock") or [])[:4] if show_showcase else []
+        bundles_preview = store_tools.get_bundles(db).get("bundles", [])[:3] if show_showcase else []
 
     sort_qs = f"&sort={quote(sort)}" if sort else ""
     pills = f'<a class="pill{" active" if not category else ""}" href="/store{("?sort=" + quote(sort)) if sort else ""}">الكل</a>'
@@ -351,6 +367,51 @@ async def store_home(
              'لإضافة منتجات للسلة وإتمام الطلب ومتابعة طلباتك، افتح بوت تيليجرام وأرسل <b><code>/web</code></b> لتحصل على رابط دخول فوري بحسابك.'
              '</div>'
     )
+    showcase_html = ""
+    if show_showcase:
+        if best_sellers:
+            bs_cards = "".join(
+                f'<div class="mini-card"><div><span class="badge">⭐ الأكثر مبيعاً</span>'
+                f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
+                f'<div class="muted">{html.escape(p["brand"])}</div></div>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--brand-dark)">{_fmt_price_html(p["price_usd"])}</b>'
+                f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">عرض ←</a></div></div>'
+                for p in best_sellers
+            )
+            showcase_html += f'<div class="section-head"><h2>🏆 الأكثر مبيعاً</h2></div><div class="mini-grid">{bs_cards}</div>'
+
+        if low_offers:
+            of_cards = "".join(
+                f'<div class="mini-card"><div><span class="badge badge-low">🔥 كمية محدودة</span>'
+                f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
+                f'<div class="muted">اطلب الآن قبل النفاد</div></div>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--brand-dark)">{_fmt_price_html(p["price_usd"])}</b>'
+                f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">عرض ←</a></div></div>'
+                for p in low_offers
+            )
+            showcase_html += f'<div class="section-head"><h2>🔥 عروض مقترحة (كمية محدودة)</h2><a class="nav-link" href="/store/bundles">كل العروض ←</a></div><div class="mini-grid">{of_cards}</div>'
+
+        if bundles_preview:
+            bd_cards = "".join(
+                f'<div class="mini-card" style="background:#f8faff;border-color:#c7d7fe"><div><span class="badge">🎁 باقة جاهزة</span>'
+                f'<div style="font-weight:800;margin-top:6px">{html.escape(b["name"])}</div>'
+                f'<div class="muted">{html.escape(b.get("note", ""))}</div></div>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--brand-dark)">{_fmt_price_html(b["total_usd"])}</b>'
+                f'<a class="nav-link" href="/store/bundles" style="font-size:12px">التفاصيل ←</a></div></div>'
+                for b in bundles_preview
+            )
+            showcase_html += f'<div class="section-head"><h2>🎁 باقات جاهزة مقترحة</h2><a class="nav-link" href="/store/bundles">عرض الكل ←</a></div><div class="mini-grid">{bd_cards}</div>'
+
+    missing_box = """
+<div class="panel" style="margin-top:26px;background:#fffaf0;border-color:#fde68a">
+  <h2 style="margin-top:0">🔎 لم تجد المنتج الذي تبحث عنه؟</h2>
+  <p class="muted" style="margin-top:0">اكتب اسم الجهاز أو القطعة التي تريدها وسنعمل على توفيرها لك والتواصل معك!</p>
+  <form method="post" action="/store/request-missing" class="row">
+    <input type="text" name="requested_query" required maxlength="200" placeholder="مثال: كرت شاشة RTX 4070 أو ماوس معيّن..." style="flex:1;min-width:220px">
+    <button type="submit">إرسال الطلب للمتجر</button>
+  </form>
+</div>"""
+
     body = f"""
 <h1>تصفّح المنتجات ({len(products)})</h1>
 {_alerts_html(request)}
@@ -368,9 +429,24 @@ async def store_home(
   <button type="submit">تطبيق</button>
 </form>
 <div class="pills">{pills}</div>
+{showcase_html}
+<div class="section-head"><h2>📦 جميع المنتجات ({len(products)})</h2></div>
 <div class="grid">{cards or '<div class="panel">لا توجد منتجات مطابقة لبحثك حالياً.</div>'}</div>
+{missing_box}
 """
     return HTMLResponse(_layout("المتجر", body, customer, cc))
+
+
+@router.post("/request-missing", include_in_schema=False)
+async def store_request_missing(request: Request, requested_query: str = Form(...)):
+    query_txt = requested_query.strip()[:200]
+    if not query_txt:
+        return _redirect("/store", error="يرجى كتابة اسم المنتج المطلوب.")
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        tg_id = customer.telegram_user_id if customer else "web-guest"
+        store_tools.log_missed_demand(db, tg_id, query_txt, matched_sku="", reason="not_found")
+    return _redirect("/store", ok=f"شكراً لك! تم تسجيل طلبك («{query_txt}») وسيعمل فريقنا على توفيره.")
 
 
 @router.get("/item/{sku}", response_class=HTMLResponse)
