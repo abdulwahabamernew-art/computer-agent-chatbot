@@ -1,8 +1,9 @@
 from collections import OrderedDict
 import logging
+import os
 from contextlib import asynccontextmanager
 
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from telegram import Update
 
 from app.admin_panel import router as admin_router
@@ -34,20 +35,30 @@ async def lifespan(app: FastAPI):
     if settings.telegram_bot_token:
         tg_app = build_application()
         await tg_app.initialize()
-        if settings.public_webhook_url:
-            webhook_url = f"{settings.public_webhook_url.rstrip('/')}/webhook/telegram"
+        webhook_base_url = os.getenv("WEBHOOK_URL", "").rstrip("/")
+        if webhook_base_url:
+            webhook_url = f"{webhook_base_url}/webhook"
             await tg_app.bot.set_webhook(
                 url=webhook_url,
                 secret_token=settings.webhook_secret or None,
                 drop_pending_updates=False,
             )
             logger.info("Telegram webhook registered at %s", webhook_url)
+        else:
+            await tg_app.start()
+            if tg_app.updater is not None:
+                await tg_app.updater.start_polling()
+            logger.info("Telegram bot started with polling.")
     else:
         logger.warning("TELEGRAM_BOT_TOKEN not set; running in API/health-only mode.")
 
     yield
 
     if tg_app is not None:
+        if tg_app.updater is not None and tg_app.updater.running:
+            await tg_app.updater.stop()
+        if tg_app.running:
+            await tg_app.stop()
         await tg_app.shutdown()
 
 
@@ -62,13 +73,12 @@ async def root():
 
 @app.get("/health")
 async def health():
-    return {"status": "healthy"}
+    return {"status": "ok"}
 
 
-@app.post("/webhook/telegram")
+@app.post("/webhook")
 async def telegram_webhook(
     request: Request,
-    background_tasks: BackgroundTasks,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
 ):
     if settings.webhook_secret and x_telegram_bot_api_secret_token != settings.webhook_secret:
@@ -86,7 +96,7 @@ async def telegram_webhook(
         _seen_update_ids[update_id] = None
         if len(_seen_update_ids) > _MAX_SEEN_UPDATES:
             _seen_update_ids.popitem(last=False)
+
     update = Update.de_json(payload, tg_app.bot)
-    # Process asynchronously so Telegram gets 200 OK immediately (avoids retries on Render cold starts)
-    background_tasks.add_task(tg_app.process_update, update)
+    await tg_app.process_update(update)
     return {"ok": True}
