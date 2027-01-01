@@ -482,6 +482,7 @@ InlineKeyboardButton("🏆 الأكثر مبيعاً", callback_data="action:bes
             InlineKeyboardButton("📦 طلباتي", callback_data="action:orders"),
         ],
         [
+            InlineKeyboardButton("🧭 ساعدني أختار جهاز", callback_data="wiz:start"),
             InlineKeyboardButton("👨‍💼 تواصل مع موظف", callback_data="action:human"),
         ],
     ])
@@ -739,6 +740,84 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                     context,
                     "⚠️ تنبيه مخزون بعد الطلب " + res["order_code"] + ":\n" + "\n".join(alert_lines),
                 )
+            return
+
+        if data == "wiz:start":
+            await query.message.reply_text(
+                "🧭 **معالج اختيار الجهاز**\n\nما هو استخدامك الأساسي؟",
+                parse_mode="Markdown",
+                reply_markup=_wizard_use_keyboard(),
+            )
+            return
+
+        if data.startswith("wiz:use:"):
+            use_key = data.split(":", 2)[2]
+            cfg = WIZARD_USES.get(use_key)
+            if not cfg:
+                await query.message.reply_text("خيار غير متاح، حاول مرة أخرى.", reply_markup=_menu_keyboard())
+                return
+            await query.message.reply_text(
+                f"🧭 **الاستخدام:** {cfg['label']}\n\nاختر ميزانيتك التقريبية:",
+                parse_mode="Markdown",
+                reply_markup=_wizard_budget_keyboard(use_key),
+            )
+            return
+
+        if data.startswith("wiz:go:"):
+            parts = data.split(":")
+            use_key = parts[2] if len(parts) >= 4 else ""
+            try:
+                max_price = float(parts[3]) if len(parts) >= 4 else 0.0
+            except ValueError:
+                max_price = 0.0
+            cfg = WIZARD_USES.get(use_key)
+            if not cfg:
+                await query.message.reply_text("خيار غير متاح، حاول مرة أخرى.", reply_markup=_menu_keyboard())
+                return
+            products = store_tools.search_products(
+                db,
+                category=cfg["category"],
+                max_price=max_price if max_price > 0 else None,
+                in_stock_only=True,
+                limit=3,
+            )
+            budget_note = f"حتى ${_fmt_num(max_price)}" if max_price > 0 else "بدون حد"
+            header = f"🧭 **ترشيحات {cfg['label']}** (الميزانية: {budget_note})\n\n"
+            if not products:
+                products = store_tools.search_products(
+                    db,
+                    category=cfg["category"],
+                    in_stock_only=True,
+                    limit=3,
+                )
+                header += "⚠️ لم أجد خيارات متوفرة ضمن هذا الحد، فهذه أقرب الخيارات المتاحة حالياً:\n\n"
+            if not products:
+                await query.message.reply_text(
+                    "لا توجد منتجات متوفرة في هذا القسم حالياً.",
+                    reply_markup=_append_menu_row(InlineKeyboardMarkup([
+                        [InlineKeyboardButton("🔁 إعادة الاختيار", callback_data="wiz:start")]
+                    ])),
+                )
+                return
+            lines = [header.rstrip()]
+            for p in products:
+                lines.append(
+                    f"• **{p['name']}** (`{p['sku']}`)\n"
+                    f"  💰 {_fmt_price(p['price_usd'])} | المتوفر: {p['stock_qty']}"
+                )
+            kb_rows = [
+                [InlineKeyboardButton(f"➕ أضف للسلة: {p['name'][:22]} (${p['price_usd']})", callback_data=f"add:{p['sku']}")]
+                for p in products
+            ]
+            kb_rows.append([
+                InlineKeyboardButton("🔁 إعادة الاختيار", callback_data="wiz:start"),
+                InlineKeyboardButton("🛒 عرض السلة", callback_data="action:cart"),
+            ])
+            await query.message.reply_text(
+                "\n".join(lines),
+                parse_mode="Markdown",
+                reply_markup=_append_menu_row(InlineKeyboardMarkup(kb_rows)),
+            )
             return
 
         if data.startswith("sug:"):
@@ -1234,6 +1313,88 @@ def _build_inventory_export(products_list: list[Product]) -> BytesIO:
     return output
 
 
+WIZARD_USES = {
+    "study": {"label": "💻 دراسة ومكتب", "category": "Laptops", "budgets": [350, 600, 0]},
+    "gaming": {"label": "🎮 ألعاب وتصميم", "category": "Components", "budgets": [400, 800, 0]},
+    "net": {"label": "🌐 شبكة وإنترنت", "category": "Networking", "budgets": [60, 150, 0]},
+    "cam": {"label": "📹 كاميرات مراقبة", "category": "Cameras", "budgets": [80, 200, 0]},
+}
+
+
+def _fmt_num(val: float) -> str:
+    return str(int(val)) if float(val).is_integer() else f"{val:.2f}"
+
+
+def _wizard_use_keyboard() -> InlineKeyboardMarkup:
+    return _append_menu_row(InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("💻 دراسة ومكتب", callback_data="wiz:use:study"),
+            InlineKeyboardButton("🎮 ألعاب وتصميم", callback_data="wiz:use:gaming"),
+        ],
+        [
+            InlineKeyboardButton("🌐 شبكة وإنترنت", callback_data="wiz:use:net"),
+            InlineKeyboardButton("📹 كاميرات مراقبة", callback_data="wiz:use:cam"),
+        ],
+    ]))
+
+
+def _wizard_budget_keyboard(use_key: str) -> InlineKeyboardMarkup:
+    cfg = WIZARD_USES[use_key]
+    buttons = [
+        InlineKeyboardButton(
+            f"حتى ${b}" if b > 0 else "أي ميزانية",
+            callback_data=f"wiz:go:{use_key}:{b}",
+        )
+        for b in cfg["budgets"]
+    ]
+    return _append_menu_row(InlineKeyboardMarkup([
+        buttons,
+        [InlineKeyboardButton("🔙 تغيير الاستخدام", callback_data="wiz:start")],
+    ]))
+
+
+async def cmd_wizard(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.effective_message.reply_text(
+        "🧭 **معالج اختيار الجهاز**\n\nما هو استخدامك الأساسي؟",
+        parse_mode="Markdown",
+        reply_markup=_wizard_use_keyboard(),
+    )
+
+
+async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    with SessionLocal() as db:
+        st = store_tools.get_dashboard_stats(db)
+        low_items = (
+            db.query(Product)
+            .filter(Product.is_active.is_(True), Product.stock_qty <= 3)
+            .order_by(Product.stock_qty.asc(), Product.sku.asc())
+            .limit(8)
+            .all()
+        )
+    rating_txt = f"{st['avg_rating']} ⭐ ({st['feedback_count']} تقييم)" if st["avg_rating"] is not None else "لا تقييمات بعد"
+    lines = [
+        "📊 **ملخص متجر عالم الحاسوب (للمدير)**\n",
+        f"• الطلبات: **{st['total_orders']}** (مفتوحة: **{st['open_orders']}**)",
+        f"• الإيرادات (غير الملغاة): **{_fmt_price(st['revenue_usd'])}**",
+        f"• العملاء: **{st['customers_count']}**",
+        f"• المنتجات النشطة: **{st['products_count']}**",
+        f"• مخزون نافد: **{st['out_of_stock_count']}** | منخفض (≤3): **{st['low_stock_count']}**",
+        f"• التصعيدات المفتوحة: **{st['open_escalations']}**",
+        f"• الطلبات الضائعة المسجلة: **{st['missed_demand_count']}**",
+        f"• متوسط التقييم: **{rating_txt}**",
+    ]
+    if low_items:
+        lines.append("\n⚠️ **أبرز المنتجات النافدة/المنخفضة:**")
+        for p in low_items:
+            tag = "🔴 نافد" if p.stock_qty <= 0 else f"🟠 متبقي {p.stock_qty}"
+            lines.append(f"  {tag} — {p.name} (`{p.sku}`)")
+    lines.append("\n💡 استخدم `/export` لتنزيل كل المنتجات كملف Excel.")
+    await update.effective_message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
 async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_inventory_admin(update):
         await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
@@ -1401,6 +1562,8 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CommandHandler("template", cmd_template))
     app.add_handler(CommandHandler("export", cmd_export))
+    app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(CommandHandler("wizard", cmd_wizard))
     app.add_handler(CommandHandler("tabs", cmd_tabs))
     app.add_handler(CallbackQueryHandler(handle_inventory_import_callback, pattern=r"^inventory_import:[a-f0-9]{32}:(confirm|cancel)$"))
     app.add_handler(CallbackQueryHandler(handle_callback))
