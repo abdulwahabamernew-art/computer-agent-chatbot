@@ -121,7 +121,23 @@ def _alerts_html(request: Request) -> str:
     return out
 
 
-def _layout(title: str, body: str, customer: Customer | None, cart_count: int = 0) -> str:
+_WHATSAPP_NUMBER = "967777729304"
+
+
+def _whatsapp_order_url(name: str, sku: str, price_usd: float) -> str:
+    msg = f"مرحباً {settings.store_name}، أرغب بالطلب أو الاستفسار عن:\n• {name}\n• الكود: {sku}\n• السعر: ${float(price_usd):,.2f}"
+    return f"https://wa.me/{_WHATSAPP_NUMBER}?text={quote(msg)}"
+
+
+def _layout(
+    title: str,
+    body: str,
+    customer: Customer | None,
+    cart_count: int = 0,
+    description: str = "",
+) -> str:
+    og_desc = description or f"تصفّح لابتوبات، شبكات، كاميرات مراقبة، وقطع كمبيوتر في {settings.store_name}. خدمة العملاء: 777729304 | 771499499"
+    og_title = f"{title} — {settings.store_name}"
     user_html = (
         f'<span class="user-pill">👤 {html.escape(customer.full_name or "عميل")}</span> '
         f'<a class="nav-link" href="/store/logout">خروج</a>'
@@ -134,7 +150,15 @@ def _layout(title: str, body: str, customer: Customer | None, cart_count: int = 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{html.escape(title)} — {html.escape(settings.store_name)}</title>
+<title>{html.escape(og_title)}</title>
+<meta name="description" content="{html.escape(og_desc)}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{html.escape(settings.store_name)}">
+<meta property="og:title" content="{html.escape(og_title)}">
+<meta property="og:description" content="{html.escape(og_desc)}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{html.escape(og_title)}">
+<meta name="twitter:description" content="{html.escape(og_desc)}">
 <style>
   :root {{ --brand:#2557ff; --brand-dark:#1a41c7; --bg:#f5f7fc; --card:#ffffff; --ink:#172033; --muted:#667085; --line:#e4e9f2; }}
   * {{ box-sizing:border-box; }}
@@ -240,7 +264,13 @@ async def store_logout():
 
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
-async def store_home(request: Request, q: str = "", category: str = "", in_stock: int = 0):
+async def store_home(
+    request: Request,
+    q: str = "",
+    category: str = "",
+    in_stock: int = 0,
+    sort: str = "",
+):
     with SessionLocal() as db:
         customer = _get_current_customer(request, db)
         cc = _cart_count(db, customer)
@@ -257,12 +287,21 @@ async def store_home(request: Request, q: str = "", category: str = "", in_stock
             query = query.filter(
                 (Product.name.ilike(like)) | (Product.brand.ilike(like)) | (Product.sku.ilike(like)) | (Product.description.ilike(like))
             )
-        products = query.order_by(Product.stock_qty.desc(), Product.category.asc(), Product.name.asc()).all()
+        if sort == "price_asc":
+            query = query.order_by(Product.price_usd.asc(), Product.name.asc())
+        elif sort == "price_desc":
+            query = query.order_by(Product.price_usd.desc(), Product.name.asc())
+        elif sort == "newest":
+            query = query.order_by(Product.id.desc())
+        else:
+            query = query.order_by(Product.stock_qty.desc(), Product.category.asc(), Product.name.asc())
+        products = query.all()
 
-    pills = f'<a class="pill{" active" if not category else ""}" href="/store">الكل</a>'
+    sort_qs = f"&sort={quote(sort)}" if sort else ""
+    pills = f'<a class="pill{" active" if not category else ""}" href="/store{("?sort=" + quote(sort)) if sort else ""}">الكل</a>'
     for c in all_cats:
         lbl = _CAT_LABELS.get(c, c)
-        pills += f'<a class="pill{" active" if c == category else ""}" href="/store?category={quote(c)}">{html.escape(lbl)}</a>'
+        pills += f'<a class="pill{" active" if c == category else ""}" href="/store?category={quote(c)}{sort_qs}">{html.escape(lbl)}</a>'
 
     cards = ""
     for p in products:
@@ -284,6 +323,7 @@ async def store_home(request: Request, q: str = "", category: str = "", in_stock
                 f'<button type="submit">➕ أضف للسلة</button></form>'
             )
         sku_esc = html.escape(p.sku)
+        wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
         cards += f"""<div class="card">
   <div>
     <div class="row" style="justify-content:space-between;margin-bottom:6px">
@@ -297,6 +337,7 @@ async def store_home(request: Request, q: str = "", category: str = "", in_stock
     <div class="price" style="margin-bottom:8px">{_fmt_price_html(p.price_usd)}</div>
     <div class="row" style="justify-content:space-between">
       {add_btn}
+      <a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener" style="padding:7px 10px;font-size:12px">💬 واتساب</a>
       <a class="nav-link" href="/store/item/{sku_esc}">التفاصيل</a>
     </div>
   </div>
@@ -317,8 +358,14 @@ async def store_home(request: Request, q: str = "", category: str = "", in_stock
 <form method="get" action="/store" class="row" style="margin-bottom:8px">
   <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، راوتر، كاميرا، أو كود SKU..." style="flex:1;min-width:220px">
   {'<input type="hidden" name="category" value="' + html.escape(category) + '">' if category else ''}
+  <select name="sort" aria-label="الترتيب">
+    <option value=""{' selected' if not sort else ''}>الترتيب: الافتراضي</option>
+    <option value="price_asc"{' selected' if sort == 'price_asc' else ''}>السعر: الأقل أولاً</option>
+    <option value="price_desc"{' selected' if sort == 'price_desc' else ''}>السعر: الأعلى أولاً</option>
+    <option value="newest"{' selected' if sort == 'newest' else ''}>الأحدث</option>
+  </select>
   <label style="font-size:13px"><input type="checkbox" name="in_stock" value="1"{' checked' if in_stock else ''}> المتوفر فقط</label>
-  <button type="submit">بحث</button>
+  <button type="submit">تطبيق</button>
 </form>
 <div class="pills">{pills}</div>
 <div class="grid">{cards or '<div class="panel">لا توجد منتجات مطابقة لبحثك حالياً.</div>'}</div>
@@ -340,16 +387,23 @@ async def store_item_detail(sku: str, request: Request):
         for k, v in p.specs_json.items():
             specs_rows += f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>"
 
+    wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
     if p.stock_qty > 0:
         action = (
             f'<form method="post" action="/store/cart/add" class="row">'
             f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
             f'<input type="hidden" name="next" value="/store/item/{html.escape(p.sku)}">'
             f'<button type="submit">➕ أضف للسلة</button>'
+            f'<a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener">💬 اطلب عبر واتساب</a>'
             f'<a class="btn btn-gray" href="/store/cart">عرض السلة</a></form>'
         )
     else:
-        action = '<span class="badge badge-out">نفد من المخزون حالياً</span>'
+        action = (
+            f'<div class="row">'
+            f'<span class="badge badge-out">نفد من المخزون حالياً</span>'
+            f'<a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener">💬 استفسر عبر واتساب</a>'
+            f'</div>'
+        )
 
     avail_txt = (
         "غير متوفر حالياً"
@@ -369,7 +423,8 @@ async def store_item_detail(sku: str, request: Request):
 </div>
 {f'<h2>المواصفات التقنية</h2><table>{specs_rows}</table>' if specs_rows else ''}
 """
-    return HTMLResponse(_layout(p.name, body, customer, cc))
+    og_desc = (p.description or f"{p.name} — {p.brand} — ${float(p.price_usd):,.2f}")[:160]
+    return HTMLResponse(_layout(p.name, body, customer, cc, description=og_desc))
 
 
 @router.get("/bundles", response_class=HTMLResponse)
@@ -451,7 +506,12 @@ async def store_cart(request: Request):
     rows = "".join(
         f"<tr><td><a class=\"nav-link\" href=\"/store/item/{html.escape(it['sku'])}\">{html.escape(it['name'])}</a><br>"
         f"<span class=\"muted\">{html.escape(it['sku'])}</span></td>"
-        f"<td>{_fmt_price_html(it['unit_price_usd'])}</td><td>{it['qty']}</td>"
+        f"<td>{_fmt_price_html(it['unit_price_usd'])}</td>"
+        f"<td><div class=\"row\" style=\"gap:4px\">"
+        f"<form method=\"post\" action=\"/store/cart/qty\"><input type=\"hidden\" name=\"sku\" value=\"{html.escape(it['sku'])}\"><input type=\"hidden\" name=\"delta\" value=\"-1\"><button type=\"submit\" class=\"btn-gray\" style=\"padding:3px 9px\">−</button></form>"
+        f"<b style=\"min-width:22px;text-align:center\">{it['qty']}</b>"
+        f"<form method=\"post\" action=\"/store/cart/qty\"><input type=\"hidden\" name=\"sku\" value=\"{html.escape(it['sku'])}\"><input type=\"hidden\" name=\"delta\" value=\"1\"><button type=\"submit\" style=\"padding:3px 9px\">+</button></form>"
+        f"</div></td>"
         f"<td><b>{_fmt_price_html(it['subtotal_usd'])}</b></td>"
         f"<td><form method=\"post\" action=\"/store/cart/remove\">"
         f"<input type=\"hidden\" name=\"sku\" value=\"{html.escape(it['sku'])}\">"
@@ -497,6 +557,34 @@ async def store_cart_add(
     if not res.get("ok"):
         return _redirect(safe_next, error=res.get("error", "تعذرت الإضافة للسلة."))
     return _redirect(safe_next, ok=f"تمت إضافة {sku} إلى سلتك.")
+
+
+@router.post("/cart/qty", include_in_schema=False)
+async def store_cart_qty(request: Request, sku: str = Form(...), delta: int = Form(...)):
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        if not customer:
+            return _redirect("/store", error="يرجى تسجيل الدخول عبر /web في تيليجرام.")
+        if delta > 0:
+            res = store_tools.add_to_cart(db, customer, sku, 1)
+            if not res.get("ok"):
+                return _redirect("/store/cart", error=res.get("error", "تعذر تحديث الكمية."))
+        elif delta < 0:
+            from app.db.models import CartItem
+
+            item = (
+                db.query(CartItem)
+                .join(Product, CartItem.product_id == Product.id)
+                .filter(CartItem.customer_id == customer.id, Product.sku == sku.strip().upper())
+                .first()
+            )
+            if item:
+                if item.qty <= 1:
+                    db.delete(item)
+                else:
+                    item.qty -= 1
+                db.commit()
+    return _redirect("/store/cart")
 
 
 @router.post("/cart/remove", include_in_schema=False)
