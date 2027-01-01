@@ -225,40 +225,40 @@ def _layout(
 </script>
 <style>
   :root, [data-theme="crimson"] {{
-    --brand:#e11d48; --brand-dark:#be123c; --price:#ff5a76;
-    --bg:#0c0d10; --card:#15181e; --surface:#1d2129; --header:#111318;
-    --ink:#f4f6fa; --muted:#9aa4b2; --line:#292e39; --input-bg:#1b1f27;
-    --badge-bg:#2a151b; --badge-ink:#ff7b93;
-    --ok-bg:#0f2a1d; --ok-ink:#4ade80;
-    --low-bg:#2f2209; --low-ink:#fbbf24;
-    --out-bg:#2f1215; --out-ink:#f87171;
-    --th-bg:#1d2129; --media-bg:#1b1f27;
-    --pill-bg:#15181e; --trust-bg:#111318; --nav-ink:#cbd5e1;
-    --shadow:0 4px 14px rgba(0,0,0,.35);
+    --brand:#c81e1e; --brand-dark:#991b1b; --price:#fca5a5; --link:#e5e7eb; --link-hover:#ff6b6b;
+    --bg:#0f1115; --card:#181b22; --surface:#222630; --header:#0a0b0e;
+    --ink:#f8fafc; --muted:#b0b8c4; --line:#2d323e; --input-bg:#14171d;
+    --badge-bg:#2a1719; --badge-ink:#f8c1c1;
+    --ok-bg:#11291d; --ok-ink:#86efac;
+    --low-bg:#2e220d; --low-ink:#fde68a;
+    --out-bg:#2e1417; --out-ink:#fca5a5;
+    --th-bg:#222630; --media-bg:#f3f4f6;
+    --pill-bg:#181b22; --trust-bg:#13161c; --nav-ink:#e2e8f0;
+    --shadow:0 4px 16px rgba(0,0,0,.38);
   }}
   [data-theme="light"] {{
-    --brand:#dc2626; --brand-dark:#b91c1c; --price:#b91c1c;
-    --bg:#f5f6f8; --card:#ffffff; --surface:#f3f4f6; --header:#ffffff;
-    --ink:#172033; --muted:#667085; --line:#e4e7ec; --input-bg:#ffffff;
+    --brand:#c81e1e; --brand-dark:#991b1b; --price:#b91c1c; --link:#1e293b; --link-hover:#c81e1e;
+    --bg:#f5f6f8; --card:#ffffff; --surface:#f1f3f6; --header:#ffffff;
+    --ink:#111827; --muted:#4b5563; --line:#e2e5ec; --input-bg:#ffffff;
     --badge-bg:#fee2e2; --badge-ink:#991b1b;
     --ok-bg:#e7f8ec; --ok-ink:#14632e;
     --low-bg:#fff4e0; --low-ink:#9a5b00;
-    --out-bg:#ffe9e9; --out-ink:#a11c1c;
-    --th-bg:#f8f9fc; --media-bg:#f4f5f7;
-    --pill-bg:#ffffff; --trust-bg:#ffffff; --nav-ink:#475467;
-    --shadow:0 2px 6px rgba(16,24,40,.05);
+    --out-bg:#ffe9e9; --out-ink:#991b1b;
+    --th-bg:#f3f4f6; --media-bg:#f8f9fb;
+    --pill-bg:#ffffff; --trust-bg:#fafafa; --nav-ink:#374151;
+    --shadow:0 2px 6px rgba(16,24,40,.06);
   }}
   [data-theme="dark"] {{
-    --brand:#3b82f6; --brand-dark:#2563eb; --price:#60a5fa;
-    --bg:#0b1220; --card:#121b2e; --surface:#18233a; --header:#0e1729;
-    --ink:#f1f5f9; --muted:#94a3b8; --line:#24324d; --input-bg:#18233a;
-    --badge-bg:#172a4f; --badge-ink:#93c5fd;
-    --ok-bg:#0d2b20; --ok-ink:#4ade80;
-    --low-bg:#2e240c; --low-ink:#fbbf24;
-    --out-bg:#31141a; --out-ink:#f87171;
-    --th-bg:#18233a; --media-bg:#162033;
+    --brand:#2563eb; --brand-dark:#1d4ed8; --price:#93c5fd; --link:#e2e8f0; --link-hover:#60a5fa;
+    --bg:#0b1220; --card:#121b2e; --surface:#18233a; --header:#090f1c;
+    --ink:#f8fafc; --muted:#a3b1c6; --line:#24324d; --input-bg:#0f172a;
+    --badge-bg:#172a4f; --badge-ink:#bfdbfe;
+    --ok-bg:#0d2b20; --ok-ink:#86efac;
+    --low-bg:#2e240c; --low-ink:#fde68a;
+    --out-bg:#31141a; --out-ink:#fca5a5;
+    --th-bg:#18233a; --media-bg:#f1f5f9;
     --pill-bg:#121b2e; --trust-bg:#0e1729; --nav-ink:#cbd5e1;
-    --shadow:0 4px 14px rgba(0,0,0,.32);
+    --shadow:0 4px 16px rgba(0,0,0,.35);
   }}
   * {{ box-sizing:border-box; }}
   body {{ font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.5; transition:background .15s, color .15s; }}
@@ -268,8 +268,8 @@ def _layout(
   .logo img {{ width:42px; height:42px; border-radius:10px; object-fit:cover; background:#000; border:1px solid var(--line); }}
   .logo small {{ display:block; font-size:11px; font-weight:500; color:var(--muted); }}
   nav {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }}
-  .nav-link {{ color:var(--price); text-decoration:none; font-weight:600; font-size:14px; white-space:nowrap; }}
-  .nav-link:hover {{ text-decoration:underline; }}
+  .nav-link {{ color:var(--link); text-decoration:none; font-weight:600; font-size:14px; white-space:nowrap; transition:color .12s; }}
+  .nav-link:hover {{ color:var(--link-hover); text-decoration:none; }}
   .theme-switch {{ display:flex; align-items:center; gap:3px; background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:2px; }}
   .theme-btn {{ background:transparent; border:0; border-radius:999px; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:14px; opacity:.65; }}
   .theme-btn:hover {{ background:var(--card); opacity:1; }}
@@ -290,8 +290,8 @@ def _layout(
   .item-hero-media .media-fallback {{ font-size:80px; }}
   .card h3 {{ font-size:16px; margin:0 0 4px; }}
   .card h3 a {{ color:var(--ink); text-decoration:none; }}
-  .card h3 a:hover {{ color:var(--price); }}
-  .price {{ font-size:18px; font-weight:800; color:var(--price); }}
+  .card h3 a:hover {{ color:var(--link-hover); }}
+  .price {{ font-size:18px; font-weight:800; color:var(--ink); }}
   .muted {{ color:var(--muted); font-size:12px; }}
   .badge {{ display:inline-block; background:var(--badge-bg); color:var(--badge-ink); padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; }}
   .badge-ok {{ background:var(--ok-bg); color:var(--ok-ink); }}
@@ -334,7 +334,7 @@ def _layout(
   .section-head h2 {{ margin:0; }}
   .mobile-nav {{ display:none; position:fixed; bottom:0; left:0; right:0; background:var(--header); border-top:1px solid var(--line); z-index:40; justify-content:space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow:0 -2px 12px rgba(0,0,0,.2); }}
   .mobile-nav a {{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:var(--nav-ink); text-decoration:none; padding:2px 8px; }}
-  .mobile-nav a.active {{ color:var(--price); }}
+  .mobile-nav a.active {{ color:var(--link-hover); }}
   footer {{ margin-top:34px; padding:16px 0 24px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
   footer strong {{ color:var(--ink); }}
   @media (max-width: 720px) {{
@@ -605,7 +605,7 @@ async def store_home(
                 f'<span class="badge">⭐ الأكثر مبيعاً</span>'
                 f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
                 f'<div class="muted">{html.escape(p["brand"])}</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--price)">{_fmt_price_html(p["price_usd"])}</b>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--ink)">{_fmt_price_html(p["price_usd"])}</b>'
                 f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">عرض ←</a></div></div>'
                 for p in best_sellers
             )
@@ -618,7 +618,7 @@ async def store_home(
                 f'<span class="badge badge-low">🔥 كمية محدودة</span>'
                 f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
                 f'<div class="muted">اطلب الآن قبل النفاد</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--price)">{_fmt_price_html(p["price_usd"])}</b>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--ink)">{_fmt_price_html(p["price_usd"])}</b>'
                 f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">عرض ←</a></div></div>'
                 for p in low_offers
             )
@@ -629,7 +629,7 @@ async def store_home(
                 f'<div class="mini-card" style="border-color:var(--brand)"><div><span class="badge">🎁 باقة جاهزة</span>'
                 f'<div style="font-weight:800;margin-top:6px">{html.escape(b["name"])}</div>'
                 f'<div class="muted">{html.escape(b.get("note", ""))}</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--price)">{_fmt_price_html(b["total_usd"])}</b>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--ink)">{_fmt_price_html(b["total_usd"])}</b>'
                 f'<a class="nav-link" href="/store/bundles" style="font-size:12px">التفاصيل ←</a></div></div>'
                 for b in bundles_preview
             )
