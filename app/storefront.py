@@ -937,18 +937,10 @@ async def store_home(
     )
     body = f"""
 {_alerts_html(request)}
-<section class="hero">
-  <h1>{html.escape(settings.store_name)}</h1>
-  <p class="hero-sub">لابتوبات، شبكات، كاميرات مراقبة، وقطع كمبيوتر أصلية مع دعم فني مباشر.</p>
-  <form method="get" action="/store" class="hero-form">
-    <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، ThinkPad، راوتر، أو كاميرا...">
-    {'<input type="hidden" name="category" value="' + html.escape(category) + '">' if category else ''}
-    {'<input type="hidden" name="brand" value="' + html.escape(brand) + '">' if brand else ''}
-    <button type="submit">بحث</button>
-    <a class="btn btn-outline" href="/store/guide">اختر جهازك الذكي</a>
-  </form>
-</section>
-<div class="pills">{pills}</div>
+<div style="margin:2px 0 14px">
+  <a class="btn" href="/store/guide" style="padding:10px 18px;font-size:14px">🧭 مساعد اختيار الجهاز الذكي</a>
+</div>
+<div class="pills" style="margin-top:0">{pills}</div>
 {brand_pills_html}
 {showcase_html}
 <div class="section-head">
