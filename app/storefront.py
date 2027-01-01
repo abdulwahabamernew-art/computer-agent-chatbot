@@ -35,13 +35,13 @@ MAGIC_TTL_SECONDS = 3600       # 1 hour for login links sent in Telegram
 SESSION_TTL_SECONDS = 604800   # 7 days for logged-in browser session
 
 _CAT_LABELS = {
-    "Laptops": "💻 لابتوبات",
-    "Components": "🧩 قطع تجميع",
-    "Monitors": "🖥 شاشات",
-    "Networking": "🌐 شبكات",
-    "Cameras": "📹 كاميرات مراقبة",
-    "Cable": "🔌 كابلات وسويتشات",
-    "Accessories": "🎧 إكسسوارات",
+    "Laptops": "لابتوبات",
+    "Components": "قطع تجميع",
+    "Monitors": "شاشات",
+    "Networking": "شبكات",
+    "Cameras": "كاميرات مراقبة",
+    "Cable": "كابلات وسويتشات",
+    "Accessories": "إكسسوارات",
 }
 
 _FALLBACK_EPHEMERAL_SECRET = secrets.token_urlsafe(32)
@@ -205,6 +205,9 @@ def _layout(
 <title>{html.escape(og_title)}</title>
 <link rel="icon" type="image/jpeg" href="/static/images/logo.jpg">
 <link rel="apple-touch-icon" href="/static/images/logo.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <meta name="description" content="{html.escape(og_desc)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{html.escape(settings.store_name)}">
@@ -226,143 +229,177 @@ def _layout(
 </script>
 <style>
   :root, [data-theme="crimson"] {{
-    --brand:#c81e1e; --brand-dark:#991b1b; --price:#fca5a5; --link:#e5e7eb; --link-hover:#ff6b6b;
-    --bg:#0f1115; --card:#181b22; --surface:#222630; --header:#0a0b0e;
-    --ink:#f8fafc; --muted:#b0b8c4; --line:#2d323e; --input-bg:#14171d;
-    --badge-bg:#2a1719; --badge-ink:#f8c1c1;
-    --ok-bg:#11291d; --ok-ink:#86efac;
-    --low-bg:#2e220d; --low-ink:#fde68a;
-    --out-bg:#2e1417; --out-ink:#fca5a5;
-    --th-bg:#222630; --media-bg:#f3f4f6;
-    --pill-bg:#181b22; --trust-bg:#13161c; --nav-ink:#e2e8f0;
-    --shadow:0 4px 16px rgba(0,0,0,.38);
+    --brand:#c81e1e; --brand-dark:#a01818; --wa:#22c55e;
+    --link:#d1d5db; --link-hover:#ffffff;
+    --bg:#0e0f12; --card:#171a20; --surface:#20242d; --header:#0a0b0e;
+    --ink:#f8fafc; --muted:#a1aab8; --line:#262b35; --input-bg:#13161c;
+    --badge-bg:#241719; --badge-ink:#fca5a5;
+    --ok-dot:#22c55e; --low-dot:#f59e0b; --out-dot:#ef4444;
+    --ok-bg:#10251a; --ok-ink:#86efac;
+    --low-bg:#2b210e; --low-ink:#fde68a;
+    --out-bg:#2b1517; --out-ink:#fca5a5;
+    --th-bg:#1e222b; --media-bg:#1e222b;
+    --nav-ink:#cbd5e1;
+    --radius:12px;
+    --shadow:0 2px 10px rgba(0,0,0,.28);
   }}
   [data-theme="light"] {{
-    --brand:#c81e1e; --brand-dark:#991b1b; --price:#b91c1c; --link:#1e293b; --link-hover:#c81e1e;
-    --bg:#f5f6f8; --card:#ffffff; --surface:#f1f3f6; --header:#ffffff;
-    --ink:#111827; --muted:#4b5563; --line:#e2e5ec; --input-bg:#ffffff;
-    --badge-bg:#fee2e2; --badge-ink:#991b1b;
-    --ok-bg:#e7f8ec; --ok-ink:#14632e;
-    --low-bg:#fff4e0; --low-ink:#9a5b00;
-    --out-bg:#ffe9e9; --out-ink:#991b1b;
-    --th-bg:#f3f4f6; --media-bg:#f8f9fb;
-    --pill-bg:#ffffff; --trust-bg:#fafafa; --nav-ink:#374151;
-    --shadow:0 2px 6px rgba(16,24,40,.06);
+    --brand:#c81e1e; --brand-dark:#a01818; --wa:#15803d;
+    --link:#374151; --link-hover:#c81e1e;
+    --bg:#f7f8fa; --card:#ffffff; --surface:#f1f3f5; --header:#ffffff;
+    --ink:#0f172a; --muted:#4b5563; --line:#e5e7eb; --input-bg:#ffffff;
+    --badge-bg:#fef2f2; --badge-ink:#b91c1c;
+    --ok-dot:#16a34a; --low-dot:#d97706; --out-dot:#dc2626;
+    --ok-bg:#ecfdf5; --ok-ink:#065f46;
+    --low-bg:#fffbeb; --low-ink:#92400e;
+    --out-bg:#fef2f2; --out-ink:#991b1b;
+    --th-bg:#f3f4f6; --media-bg:#f3f4f6;
+    --nav-ink:#374151;
+    --radius:12px;
+    --shadow:0 1px 4px rgba(15,23,42,.05);
   }}
   [data-theme="dark"] {{
-    --brand:#2563eb; --brand-dark:#1d4ed8; --price:#93c5fd; --link:#e2e8f0; --link-hover:#60a5fa;
-    --bg:#0b1220; --card:#121b2e; --surface:#18233a; --header:#090f1c;
-    --ink:#f8fafc; --muted:#a3b1c6; --line:#24324d; --input-bg:#0f172a;
-    --badge-bg:#172a4f; --badge-ink:#bfdbfe;
+    --brand:#2563eb; --brand-dark:#1d4ed8; --wa:#22c55e;
+    --link:#cbd5e1; --link-hover:#ffffff;
+    --bg:#0b1120; --card:#131c31; --surface:#1b2640; --header:#080d1a;
+    --ink:#f8fafc; --muted:#94a3b8; --line:#24304a; --input-bg:#0f172a;
+    --badge-bg:#172554; --badge-ink:#bfdbfe;
+    --ok-dot:#22c55e; --low-dot:#f59e0b; --out-dot:#ef4444;
     --ok-bg:#0d2b20; --ok-ink:#86efac;
     --low-bg:#2e240c; --low-ink:#fde68a;
     --out-bg:#31141a; --out-ink:#fca5a5;
-    --th-bg:#18233a; --media-bg:#f1f5f9;
-    --pill-bg:#121b2e; --trust-bg:#0e1729; --nav-ink:#cbd5e1;
-    --shadow:0 4px 16px rgba(0,0,0,.35);
+    --th-bg:#1b2640; --media-bg:#1a243d;
+    --nav-ink:#cbd5e1;
+    --radius:12px;
+    --shadow:0 2px 10px rgba(0,0,0,.3);
   }}
   * {{ box-sizing:border-box; }}
-  body {{ font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.5; transition:background .15s, color .15s; }}
+  body {{ font-family:"IBM Plex Sans Arabic", system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.55; -webkit-font-smoothing:antialiased; }}
   header {{ background:var(--header); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; }}
-  .topbar {{ max-width:1180px; margin:0 auto; padding:10px 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }}
-  .logo {{ display:flex; align-items:center; gap:10px; font-size:18px; font-weight:800; color:var(--ink); text-decoration:none; line-height:1.15; }}
-  .logo img {{ width:42px; height:42px; border-radius:10px; object-fit:cover; background:#000; border:1px solid var(--line); }}
-  .logo small {{ display:block; font-size:11px; font-weight:500; color:var(--muted); }}
-  nav {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }}
-  .nav-link {{ color:var(--link); text-decoration:none; font-weight:600; font-size:14px; white-space:nowrap; transition:color .12s; }}
-  .nav-link:hover {{ color:var(--link-hover); text-decoration:none; }}
-  .theme-switch {{ display:flex; align-items:center; gap:3px; background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:2px; }}
-  .theme-btn {{ background:transparent; border:0; border-radius:999px; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:14px; opacity:.65; }}
-  .theme-btn:hover {{ background:var(--card); opacity:1; }}
-  .theme-btn.active {{ background:var(--brand); opacity:1; }}
-  .user-pill {{ background:var(--badge-bg); color:var(--badge-ink); padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }}
-  .guest-pill {{ background:var(--surface); color:var(--muted); padding:3px 10px; border-radius:999px; font-size:12px; border:1px solid var(--line); }}
-  .wrap {{ max-width:1180px; margin:0 auto; padding:18px 18px 40px; }}
-  h1 {{ font-size:24px; margin:4px 0 12px; }}
-  h2 {{ font-size:18px; margin:20px 0 10px; }}
-  .panel {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:16px; box-shadow:var(--shadow); }}
-  .grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:14px; }}
-  .card {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; box-shadow:var(--shadow); }}
-  .prod-media {{ height:150px; border-radius:10px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; margin-bottom:10px; border:1px solid var(--line); }}
-  .prod-media img {{ width:100%; height:100%; object-fit:contain; padding:6px; }}
-  .item-hero-media {{ height:260px; max-width:380px; border-radius:14px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; border:1px solid var(--line); margin-bottom:14px; }}
-  .item-hero-media img {{ width:100%; height:100%; object-fit:contain; padding:10px; }}
-  .media-fallback {{ width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:46px; background:var(--media-bg); }}
+  .topbar {{ max-width:1200px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:14px; }}
+  .logo {{ display:flex; align-items:center; gap:10px; font-size:17px; font-weight:700; color:var(--ink); text-decoration:none; line-height:1.2; flex-shrink:0; }}
+  .logo img {{ width:40px; height:40px; border-radius:9px; object-fit:cover; background:#000; border:1px solid var(--line); }}
+  .logo small {{ display:block; font-size:11px; font-weight:400; color:var(--muted); }}
+  nav {{ display:flex; align-items:center; gap:14px; }}
+  .desktop-nav {{ display:flex; gap:18px; align-items:center; }}
+  .nav-link {{ color:var(--link); text-decoration:none; font-weight:500; font-size:14px; white-space:nowrap; transition:color .14s; }}
+  .nav-link:hover {{ color:var(--link-hover); }}
+  .nav-cart {{ display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border:1px solid var(--line); border-radius:9px; color:var(--ink); text-decoration:none; font-size:13px; font-weight:600; background:var(--card); }}
+  .nav-cart:hover {{ border-color:var(--brand); }}
+  .cart-count {{ background:var(--brand); color:#fff; border-radius:999px; padding:0 7px; font-size:11.5px; font-weight:700; min-width:20px; text-align:center; }}
+  .theme-switch {{ display:flex; align-items:center; gap:4px; background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:4px; }}
+  .theme-btn {{ width:20px; height:20px; border-radius:999px; border:2px solid transparent; padding:0; cursor:pointer; background:transparent; transition:transform .12s, border-color .12s; }}
+  .theme-btn[data-set-theme="crimson"] {{ background:#c81e1e; }}
+  .theme-btn[data-set-theme="light"] {{ background:#f8fafc; box-shadow:inset 0 0 0 1px #cbd5e1; }}
+  .theme-btn[data-set-theme="dark"] {{ background:#2563eb; }}
+  .theme-btn.active {{ border-color:var(--ink); transform:scale(1.1); }}
+  .user-pill {{ background:var(--surface); color:var(--ink); padding:4px 10px; border-radius:999px; font-size:12px; font-weight:500; border:1px solid var(--line); }}
+  .guest-pill {{ display:none; }}
+  .wrap {{ max-width:1200px; margin:0 auto; padding:24px 20px 44px; }}
+  h1 {{ font-size:24px; font-weight:700; margin:0 0 8px; letter-spacing:-.01em; }}
+  h2 {{ font-size:18px; font-weight:700; margin:0; }}
+  .hero {{ background:var(--card); border:1px solid var(--line); border-radius:16px; padding:22px 24px; margin-bottom:18px; box-shadow:var(--shadow); }}
+  .hero-sub {{ color:var(--muted); font-size:14px; margin:0 0 14px; }}
+  .hero-form {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }}
+  .hero-form input[type=search] {{ flex:1; min-width:220px; padding:11px 14px; font-size:14px; }}
+  .panel {{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; margin-bottom:16px; box-shadow:var(--shadow); }}
+  .grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(248px, 1fr)); gap:16px; }}
+  .card {{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:14px; display:flex; flex-direction:column; justify-content:space-between; gap:12px; transition:border-color .15s, transform .15s; box-shadow:var(--shadow); }}
+  .card:hover {{ border-color:#3b4252; transform:translateY(-2px); }}
+  [data-theme="light"] .card:hover {{ border-color:#cbd5e1; }}
+  .prod-media {{ height:158px; border-radius:10px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; margin-bottom:12px; }}
+  .prod-media img {{ width:100%; height:100%; object-fit:contain; padding:10px; }}
+  .item-hero-media {{ height:270px; max-width:390px; border-radius:14px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; border:1px solid var(--line); margin-bottom:16px; }}
+  .item-hero-media img {{ width:100%; height:100%; object-fit:contain; padding:12px; }}
+  .media-fallback {{ width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:44px; background:var(--media-bg); }}
   .item-hero-media .media-fallback {{ font-size:80px; }}
-  .card h3 {{ font-size:16px; margin:0 0 4px; }}
+  .card-meta {{ display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12px; color:var(--muted); margin-bottom:5px; }}
+  .status-dot {{ display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:500; white-space:nowrap; }}
+  .status-dot i {{ width:7px; height:7px; border-radius:999px; display:inline-block; }}
+  .dot-ok i {{ background:var(--ok-dot); }} .dot-ok {{ color:var(--ok-ink); }}
+  .dot-low i {{ background:var(--low-dot); }} .dot-low {{ color:var(--low-ink); }}
+  .dot-out i {{ background:var(--out-dot); }} .dot-out {{ color:var(--out-ink); }}
+  .card h3 {{ font-size:14.5px; font-weight:600; margin:0; line-height:1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:2.9em; }}
   .card h3 a {{ color:var(--ink); text-decoration:none; }}
-  .card h3 a:hover {{ color:var(--link-hover); }}
-  .price {{ font-size:18px; font-weight:800; color:var(--ink); }}
-  .muted {{ color:var(--muted); font-size:12px; }}
-  .badge {{ display:inline-block; background:var(--badge-bg); color:var(--badge-ink); padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; }}
+  .card h3 a:hover {{ color:var(--brand); }}
+  .price {{ font-size:18px; font-weight:700; color:var(--ink); letter-spacing:-.01em; }}
+  .muted {{ color:var(--muted); font-size:12.5px; }}
+  .badge {{ display:inline-block; background:var(--badge-bg); color:var(--badge-ink); padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:600; }}
   .badge-ok {{ background:var(--ok-bg); color:var(--ok-ink); }}
   .badge-low {{ background:var(--low-bg); color:var(--low-ink); }}
   .badge-out {{ background:var(--out-bg); color:var(--out-ink); }}
-  .pills {{ display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 18px; }}
-  .pill {{ padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:var(--pill-bg); color:var(--ink); text-decoration:none; font-size:13px; font-weight:600; }}
-  .pill.active {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
-  button, .btn {{ display:inline-block; background:var(--brand); color:#fff; border:0; border-radius:9px; padding:8px 14px; font-size:13px; font-weight:700; cursor:pointer; text-decoration:none; text-align:center; }}
+  .pills {{ display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 20px; }}
+  .pill {{ padding:7px 14px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--link); text-decoration:none; font-size:13px; font-weight:500; transition:border-color .12s, color .12s; }}
+  .pill:hover {{ border-color:var(--ink); color:var(--ink); }}
+  .pill.active {{ background:var(--brand); color:#fff; border-color:var(--brand); font-weight:600; }}
+  button, .btn {{ display:inline-flex; align-items:center; justify-content:center; gap:6px; background:var(--brand); color:#fff; border:0; border-radius:9px; padding:9px 15px; font-family:inherit; font-size:13.5px; font-weight:600; cursor:pointer; text-decoration:none; text-align:center; transition:background .12s, border-color .12s; }}
   button:hover, .btn:hover {{ background:var(--brand-dark); }}
-  button:disabled {{ background:#3f4654; color:#9aa4b2; cursor:not-allowed; }}
-  .btn-gray {{ background:#475467; }}
-  .btn-green {{ background:#15803d; }}
+  button:disabled {{ background:var(--surface); color:var(--muted); cursor:not-allowed; }}
+  .btn-outline {{ background:transparent; color:var(--ink); border:1px solid var(--line); }}
+  .btn-outline:hover {{ background:var(--surface); border-color:var(--ink); }}
+  .btn-wa {{ background:transparent; color:var(--wa); border:1px solid var(--line); }}
+  .btn-wa:hover {{ background:var(--ok-bg); border-color:var(--wa); }}
+  .btn-gray {{ background:var(--surface); color:var(--ink); border:1px solid var(--line); }}
+  .btn-gray:hover {{ border-color:var(--ink); }}
+  .btn-green {{ background:#15803d; color:#fff; }}
   .btn-green:hover {{ background:#166534; }}
-  .btn-red {{ background:#b91c1c; }}
-  input[type=text], input[type=search], select, textarea {{ padding:8px 10px; border:1px solid var(--line); border-radius:9px; font-family:inherit; font-size:14px; background:var(--input-bg); color:var(--ink); }}
-  table {{ width:100%; border-collapse:collapse; background:var(--card); border-radius:12px; overflow:hidden; border:1px solid var(--line); margin-bottom:18px; }}
-  th, td {{ padding:10px 12px; border-bottom:1px solid var(--line); text-align:right; font-size:14px; vertical-align:top; }}
-  th {{ background:var(--th-bg); }}
-  .alert {{ padding:10px 14px; border-radius:10px; margin-bottom:14px; font-size:14px; }}
+  .btn-red {{ background:#b91c1c; color:#fff; }}
+  input[type=text], input[type=search], select, textarea {{ padding:8px 12px; border:1px solid var(--line); border-radius:9px; font-family:inherit; font-size:13.5px; background:var(--input-bg); color:var(--ink); outline:none; }}
+  input:focus, select:focus, textarea:focus {{ border-color:var(--brand); }}
+  table {{ width:100%; border-collapse:collapse; background:var(--card); border-radius:var(--radius); overflow:hidden; border:1px solid var(--line); margin-bottom:18px; }}
+  th, td {{ padding:11px 13px; border-bottom:1px solid var(--line); text-align:right; font-size:14px; vertical-align:top; }}
+  th {{ background:var(--th-bg); font-weight:600; }}
+  .alert {{ padding:11px 15px; border-radius:10px; margin-bottom:16px; font-size:14px; border:1px solid transparent; }}
   .alert.ok {{ background:var(--ok-bg); color:var(--ok-ink); }}
   .alert.err {{ background:var(--out-bg); color:var(--out-ink); }}
   .row {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
-  .fab-wrap {{ position:fixed; left:14px; bottom:18px; display:flex; flex-direction:column; gap:8px; z-index:30; }}
-  .fab {{ width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:999px; color:#fff; text-decoration:none; font-size:20px; box-shadow:0 4px 12px rgba(0,0,0,.35); }}
+  .card-actions {{ display:grid; grid-template-columns:1.6fr 1fr; gap:8px; margin-top:10px; }}
+  .card-actions form {{ margin:0; }}
+  .card-actions button, .card-actions .btn {{ width:100%; padding:8px 8px; font-size:12.5px; }}
+  .pager {{ display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px; margin:24px 0 8px; }}
+  .pager a, .pager span {{ padding:7px 14px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--ink); text-decoration:none; font-size:13px; font-weight:600; }}
+  .pager a:hover {{ border-color:var(--brand); }}
+  .pager span.cur {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
+  .mini-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(235px, 1fr)); gap:14px; margin-bottom:26px; }}
+  .mini-card {{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:13px; display:flex; flex-direction:column; justify-content:space-between; gap:8px; box-shadow:var(--shadow); transition:border-color .15s; }}
+  .mini-card:hover {{ border-color:var(--brand); }}
+  .mini-media {{ height:118px; border-radius:9px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; margin-bottom:4px; }}
+  .mini-media img {{ width:100%; height:100%; object-fit:contain; padding:6px; }}
+  .section-head {{ display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin:26px 0 12px; padding-bottom:8px; border-bottom:1px solid var(--line); }}
+  .fab-wrap {{ position:fixed; left:16px; bottom:20px; display:flex; flex-direction:column; gap:8px; z-index:30; }}
+  .fab {{ width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:999px; color:#fff; text-decoration:none; font-size:18px; font-weight:700; box-shadow:0 4px 14px rgba(0,0,0,.35); border:1px solid rgba(255,255,255,.12); }}
   .fab-wa {{ background:#16a34a; }}
   .fab-tg {{ background:#229ed9; }}
-  .trust-bar {{ display:flex; flex-wrap:wrap; justify-content:center; gap:18px; background:var(--trust-bg); border-bottom:1px solid var(--line); padding:8px 14px; font-size:12px; font-weight:600; color:var(--nav-ink); }}
-  .card-actions {{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }}
-  .card-actions form {{ margin:0; }}
-  .card-actions button, .card-actions .btn {{ width:100%; padding:8px 6px; font-size:12.5px; }}
-  .pager {{ display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px; margin:22px 0 8px; }}
-  .pager a, .pager span {{ padding:7px 14px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); text-decoration:none; font-size:13px; font-weight:700; }}
-  .pager span.cur {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
-  .mini-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; margin-bottom:16px; }}
-  .mini-card {{ background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:6px; box-shadow:var(--shadow); }}
-  .mini-media {{ height:105px; border-radius:8px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; margin-bottom:4px; }}
-  .mini-media img {{ width:100%; height:100%; object-fit:contain; }}
-  .section-head {{ display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px; }}
-  .section-head h2 {{ margin:0; }}
-  .mobile-nav {{ display:none; position:fixed; bottom:0; left:0; right:0; background:var(--header); border-top:1px solid var(--line); z-index:40; justify-content:space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow:0 -2px 12px rgba(0,0,0,.2); }}
-  .mobile-nav a {{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:var(--nav-ink); text-decoration:none; padding:2px 8px; }}
-  .mobile-nav a.active {{ color:var(--link-hover); }}
-  .guide-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:10px; margin:14px 0 20px; }}
-  .guide-tile {{ display:block; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; text-decoration:none; color:var(--ink); transition:border-color .15s, transform .12s; box-shadow:var(--shadow); }}
-  .guide-tile:hover {{ border-color:var(--brand); transform:translateY(-2px); }}
+  .mobile-nav {{ display:none; position:fixed; bottom:0; left:0; right:0; background:var(--header); border-top:1px solid var(--line); z-index:40; justify-content:space-around; padding:8px 4px calc(8px + env(safe-area-inset-bottom)); }}
+  .mobile-nav a {{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:600; color:var(--nav-ink); text-decoration:none; padding:2px 8px; }}
+  .guide-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; margin:16px 0 22px; }}
+  .guide-tile {{ display:block; background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:16px; text-decoration:none; color:var(--ink); transition:border-color .15s; box-shadow:var(--shadow); }}
+  .guide-tile:hover {{ border-color:var(--brand); }}
   .guide-tile.active {{ border-color:var(--brand); background:var(--badge-bg); }}
-  .guide-panel-inline {{ grid-column:1 / -1; scroll-margin-top:84px; }}
-  .guide-tile .ico {{ font-size:26px; display:block; margin-bottom:6px; }}
-  .guide-tile b {{ font-size:14.5px; display:block; margin-bottom:3px; }}
+  .guide-panel-inline {{ grid-column:1 / -1; scroll-margin-top:86px; }}
+  .guide-tile .ico {{ font-size:24px; display:block; margin-bottom:6px; }}
+  .guide-tile b {{ font-size:14.5px; display:block; margin-bottom:4px; }}
   .spec-list {{ margin:8px 0 0; padding-right:18px; }}
-  .spec-list li {{ margin-bottom:5px; font-size:14px; }}
-  .cta-guide {{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:var(--badge-bg); border:1px solid var(--brand); border-radius:12px; padding:10px 14px; margin:10px 0 14px; }}
-  footer {{ margin-top:34px; padding:16px 0 24px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
+  .spec-list li {{ margin-bottom:5px; font-size:14px; color:var(--ink); }}
+  .trust-strip {{ display:flex; flex-wrap:wrap; justify-content:center; gap:24px; color:var(--muted); font-size:13px; margin-bottom:14px; }}
+  footer {{ margin-top:42px; padding:24px 0 28px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
   footer strong {{ color:var(--ink); }}
-  @media (max-width: 720px) {{
+  @media (max-width: 760px) {{
     .desktop-nav {{ display:none !important; }}
     .mobile-nav {{ display:flex; }}
-    .guest-pill {{ display:none; }}
     .wrap {{ padding:14px 12px 92px; }}
+    .hero {{ padding:16px; }}
     .mini-grid {{ display:flex; overflow-x:auto; scroll-snap-type:x mandatory; gap:10px; padding-bottom:6px; -webkit-overflow-scrolling:touch; }}
     .mini-card {{ min-width:190px; max-width:190px; scroll-snap-align:start; flex:0 0 auto; }}
     .pills {{ flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; -webkit-overflow-scrolling:touch; }}
     .pill {{ flex:0 0 auto; white-space:nowrap; }}
-    .fab-wrap {{ bottom:74px; left:12px; }}
+    .fab-wrap {{ bottom:72px; left:12px; }}
     .grid {{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }}
-    .card {{ padding:10px; }}
-    .prod-media {{ height:115px; }}
-    .card h3 {{ font-size:13.5px; }}
+    .card {{ padding:10px; gap:8px; }}
+    .prod-media {{ height:118px; margin-bottom:8px; }}
+    .card h3 {{ font-size:13px; }}
     .price {{ font-size:15px; }}
+    .card-actions {{ grid-template-columns:1fr; gap:6px; }}
   }}
 </style>
 </head>
@@ -370,31 +407,31 @@ def _layout(
 <header><div class="topbar">
   <a class="logo" href="/store"><img src="/static/images/logo.jpg" alt="{html.escape(settings.store_name)}"><span>{html.escape(settings.store_name)}<small>لخدمات الكمبيوتر وأنظمة الحماية</small></span></a>
   <nav>
-    <span class="desktop-nav" style="display:flex;gap:12px;align-items:center">
-      <a class="nav-link" href="/store">المنتجات</a>
-      <a class="nav-link" href="/store/guide">🧭 اختر جهازك</a>
-      <a class="nav-link" href="/store/bundles">🎁 الباقات</a>
-      <a class="nav-link" href="/store/policies">❓ السياسات</a>
-      <a class="nav-link" href="/store/cart">🛒 سلتي{cart_badge}</a>
-      <a class="nav-link" href="/store/orders">📦 طلباتي</a>
+    <span class="desktop-nav">
+      <a class="nav-link" href="/store">المتجر</a>
+      <a class="nav-link" href="/store/guide">اختر جهازك</a>
+      <a class="nav-link" href="/store/bundles">الباقات</a>
+      <a class="nav-link" href="/store/policies">السياسات</a>
+      <a class="nav-link" href="/store/orders">طلباتي</a>
     </span>
+    <a class="nav-cart" href="/store/cart">السلة<span class="cart-count">{cart_count}</span></a>
     {user_html}
     <div class="theme-switch" role="group" aria-label="تغيير المظهر">
-      <button type="button" class="theme-btn" data-set-theme="crimson" title="داكن أحمر">🔴</button>
-      <button type="button" class="theme-btn" data-set-theme="light" title="فاتح">☀️</button>
-      <button type="button" class="theme-btn" data-set-theme="dark" title="داكن أزرق">🌙</button>
+      <button type="button" class="theme-btn" data-set-theme="crimson" title="داكن أحمر" aria-label="داكن أحمر"></button>
+      <button type="button" class="theme-btn" data-set-theme="light" title="فاتح" aria-label="فاتح"></button>
+      <button type="button" class="theme-btn" data-set-theme="dark" title="داكن أزرق" aria-label="داكن أزرق"></button>
     </div>
   </nav>
 </div></header>
-<div class="trust-bar">
-  <span>🚚 توصيل سريع</span>
-  <span>💳 دفع مرن</span>
-  <span>🛠 دعم فني مباشر</span>
-</div>
 <div class="wrap">
 {body}
 <footer>
-  <div style="margin-bottom:6px">📞 خدمة العملاء: <a class="nav-link" href="tel:777729304" dir="ltr">777729304</a> &nbsp;|&nbsp; <a class="nav-link" href="tel:771499499" dir="ltr">771499499</a></div>
+  <div class="trust-strip">
+    <span>توصيل سريع</span>
+    <span>دفع مرن</span>
+    <span>دعم فني مباشر</span>
+  </div>
+  <div style="margin-bottom:8px">خدمة العملاء: <a class="nav-link" href="tel:777729304" dir="ltr">777729304</a> &nbsp;|&nbsp; <a class="nav-link" href="tel:771499499" dir="ltr">771499499</a></div>
   {html.escape(settings.store_name)} — تطوير النظام: <strong>م عبدالوهاب عامر</strong>
 </footer>
 </div>
@@ -476,39 +513,38 @@ def _laptop_group_key(p: Product) -> str:
 
 def _render_product_card(p: Product) -> str:
     if p.stock_qty <= 0:
-        stock_badge = '<span class="badge badge-out">غير متوفر حالياً</span>'
+        status_html = '<span class="status-dot dot-out"><i></i>غير متوفر</span>'
         add_btn = '<button disabled>غير متوفر</button>'
     elif p.stock_qty <= 3:
-        stock_badge = '<span class="badge badge-low">كمية محدودة</span>'
+        status_html = '<span class="status-dot dot-low"><i></i>كمية محدودة</span>'
         add_btn = (
             f'<form method="post" action="/store/cart/add">'
             f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
-            f'<button type="submit">➕ أضف للسلة</button></form>'
+            f'<button type="submit">أضف للسلة</button></form>'
         )
     else:
-        stock_badge = '<span class="badge badge-ok">متوفر</span>'
+        status_html = '<span class="status-dot dot-ok"><i></i>متوفر</span>'
         add_btn = (
             f'<form method="post" action="/store/cart/add">'
             f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
-            f'<button type="submit">➕ أضف للسلة</button></form>'
+            f'<button type="submit">أضف للسلة</button></form>'
         )
     sku_esc = html.escape(p.sku)
     wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
     return f"""<div class="card">
   <div>
     <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url)}</a>
-    <div class="row" style="justify-content:space-between;margin-bottom:6px">
-      <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
-      {stock_badge}
+    <div class="card-meta">
+      <span>{html.escape(p.brand)}</span>
+      {status_html}
     </div>
     <h3><a href="/store/item/{sku_esc}">{html.escape(p.name)}</a></h3>
-    <div class="muted">{html.escape(p.brand)} • كود: {sku_esc}</div>
   </div>
   <div>
     <div class="price">{_fmt_price_html(p.price_usd)}</div>
     <div class="card-actions">
       {add_btn}
-      <a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener">💬 واتساب</a>
+      <a class="btn btn-wa" href="{wa_url}" target="_blank" rel="noopener">واتساب</a>
     </div>
   </div>
 </div>"""
@@ -620,16 +656,17 @@ async def store_home(
         extra_grp = "&group=brand" if (c == "Laptops" and group_mode) else ""
         pills += f'<a class="pill{" active" if c == category else ""}" href="/store?category={quote(c)}{sort_qs}{extra_grp}">{html.escape(lbl)}</a>'
 
+    # Show Brand/Series pills ONLY when a category is selected (keeps homepage clean!)
     brand_pills_html = ""
-    if category or thinkpad_count > 0:
-        cat_qs = f"category={quote(category)}&" if category else ""
+    if category:
+        cat_qs = f"category={quote(category)}&"
         b_pills = [
-            f'<a class="pill{" active" if not brand and not group_mode else ""}" href="/store?{cat_qs.rstrip("&")}">كل الشركات</a>'
+            f'<a class="pill{" active" if not brand and not group_mode else ""}" href="/store?category={quote(category)}">كل الشركات</a>'
         ]
         if thinkpad_count > 0:
             b_pills.append(
                 f'<a class="pill{" active" if brand == "Lenovo ThinkPad" else ""}" '
-                f'href="/store?{cat_qs}brand={quote("Lenovo ThinkPad")}{sort_qs}">⭐ Lenovo ThinkPad ({thinkpad_count})</a>'
+                f'href="/store?{cat_qs}brand={quote("Lenovo ThinkPad")}{sort_qs}">Lenovo ThinkPad ({thinkpad_count})</a>'
             )
         for bname, cnt in sorted(brand_counts.items(), key=lambda x: (-x[1], x[0])):
             b_pills.append(
@@ -638,9 +675,9 @@ async def store_home(
             )
         b_pills.append(
             f'<a class="pill{" active" if group_mode else ""}" '
-            f'href="/store?{cat_qs}group=brand{sort_qs}">📂 عرض مجمّع حسب الشركة</a>'
+            f'href="/store?{cat_qs}group=brand{sort_qs}">عرض مجمّع</a>'
         )
-        brand_pills_html = f'<div class="pills" style="margin-top:-8px">{"".join(b_pills)}</div>'
+        brand_pills_html = f'<div class="pills" style="margin-top:-10px">{"".join(b_pills)}</div>'
 
     if group_mode:
         grouped: dict[str, list[Product]] = {}
@@ -697,77 +734,70 @@ async def store_home(
             bs_cards = "".join(
                 f'<div class="mini-card"><div>'
                 f'<a href="/store/item/{html.escape(p["sku"])}"><div class="mini-media"><img src="{html.escape(_resolve_product_image(p["category"], p.get("image_url")))}" alt="{html.escape(p["name"])}" loading="lazy"></div></a>'
-                f'<span class="badge">⭐ الأكثر مبيعاً</span>'
-                f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
-                f'<div class="muted">{html.escape(p["brand"])}</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--ink)">{_fmt_price_html(p["price_usd"])}</b>'
-                f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">عرض ←</a></div></div>'
+                f'<div class="muted">{html.escape(p["brand"])}</div>'
+                f'<div style="font-weight:600;font-size:14px;margin-top:2px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div></div>'
+                f'<div class="row" style="justify-content:space-between;margin-top:6px"><b style="color:var(--ink)">{_fmt_price_html(p["price_usd"])}</b>'
+                f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">التفاصيل</a></div></div>'
                 for p in best_sellers
             )
-            showcase_html += f'<div class="section-head"><h2>🏆 الأكثر مبيعاً</h2></div><div class="mini-grid">{bs_cards}</div>'
-
-        if low_offers:
-            of_cards = "".join(
-                f'<div class="mini-card"><div>'
-                f'<a href="/store/item/{html.escape(p["sku"])}"><div class="mini-media"><img src="{html.escape(_resolve_product_image(p["category"], p.get("image_url")))}" alt="{html.escape(p["name"])}" loading="lazy"></div></a>'
-                f'<span class="badge badge-low">🔥 كمية محدودة</span>'
-                f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
-                f'<div class="muted">اطلب الآن قبل النفاد</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--ink)">{_fmt_price_html(p["price_usd"])}</b>'
-                f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">عرض ←</a></div></div>'
-                for p in low_offers
-            )
-            showcase_html += f'<div class="section-head"><h2>🔥 عروض مقترحة (كمية محدودة)</h2><a class="nav-link" href="/store/bundles">كل العروض ←</a></div><div class="mini-grid">{of_cards}</div>'
+            showcase_html += f'<div class="section-head"><h2>الأكثر مبيعاً</h2></div><div class="mini-grid">{bs_cards}</div>'
 
         if bundles_preview:
             bd_cards = "".join(
-                f'<div class="mini-card" style="border-color:var(--brand)"><div><span class="badge">🎁 باقة جاهزة</span>'
-                f'<div style="font-weight:800;margin-top:6px">{html.escape(b["name"])}</div>'
-                f'<div class="muted">{html.escape(b.get("note", ""))}</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--ink)">{_fmt_price_html(b["total_usd"])}</b>'
-                f'<a class="nav-link" href="/store/bundles" style="font-size:12px">التفاصيل ←</a></div></div>'
+                f'<div class="mini-card"><div><span class="badge">باقة جاهزة</span>'
+                f'<div style="font-weight:700;font-size:15px;margin-top:8px">{html.escape(b["name"])}</div>'
+                f'<div class="muted" style="margin-top:4px">{html.escape(b.get("note", ""))}</div></div>'
+                f'<div class="row" style="justify-content:space-between;margin-top:8px"><b style="color:var(--ink)">{_fmt_price_html(b["total_usd"])}</b>'
+                f'<a class="btn btn-outline" href="/store/bundles" style="padding:5px 10px;font-size:12px">التفاصيل</a></div></div>'
                 for b in bundles_preview
             )
-            showcase_html += f'<div class="section-head"><h2>🎁 باقات جاهزة مقترحة</h2><a class="nav-link" href="/store/bundles">عرض الكل ←</a></div><div class="mini-grid">{bd_cards}</div>'
+            showcase_html += f'<div class="section-head"><h2>الباقات الجاهزة</h2><a class="nav-link" href="/store/bundles" style="font-size:13px">عرض الكل</a></div><div class="mini-grid">{bd_cards}</div>'
 
     missing_box = """
-<div class="panel" style="margin-top:26px;border-color:var(--brand)">
-  <h2 style="margin-top:0">🔎 لم تجد المنتج الذي تبحث عنه؟</h2>
-  <p class="muted" style="margin-top:0">اكتب اسم الجهاز أو القطعة التي تريدها وسنعمل على توفيرها لك والتواصل معك!</p>
+<div class="panel" style="margin-top:30px">
+  <h2 style="margin-bottom:6px">لم تجد الجهاز الذي تبحث عنه؟</h2>
+  <p class="muted" style="margin:0 0 12px">اكتب اسم الجهاز أو القطعة المطلوبة وسنعمل على توفيرها لك والتواصل معك.</p>
   <form method="post" action="/store/request-missing" class="row">
-    <input type="text" name="requested_query" required maxlength="200" placeholder="مثال: كرت شاشة RTX 4070 أو ماوس معيّن..." style="flex:1;min-width:220px">
-    <button type="submit">إرسال الطلب للمتجر</button>
+    <input type="text" name="requested_query" required maxlength="200" placeholder="مثال: RTX 4070 أو ThinkPad X1..." style="flex:1;min-width:220px">
+    <button type="submit">إرسال الطلب</button>
   </form>
 </div>"""
 
-    guide_cta = (
-        '<div class="cta-guide">'
-        '<div><b>🧭 محتار أي جهاز يناسب شغلك أو دراستك؟</b> <span class="muted">هندسة، ذكاء اصطناعي، ألعاب، تصميم، محلات، شبكات أو كاميرات!</span></div>'
-        '<a class="btn" href="/store/guide">افتح مساعد اختيار الجهاز ←</a>'
-        '</div>'
+    heading_title = f"{html.escape(brand)}" if brand else (html.escape(_CAT_LABELS.get(category, category)) if category else "جميع المنتجات")
+    sort_bar = (
+        f'<form method="get" action="/store" class="row">'
+        + (f'<input type="hidden" name="category" value="{html.escape(category)}">' if category else '')
+        + (f'<input type="hidden" name="brand" value="{html.escape(brand)}">' if brand else '')
+        + (f'<input type="hidden" name="q" value="{html.escape(q)}">' if q.strip() else '')
+        + (f'<input type="hidden" name="in_stock" value="1">' if in_stock else '')
+        + '<select name="sort" onchange="this.form.submit()" aria-label="الترتيب">'
+        + f'<option value=""{" selected" if not sort else ""}>الافتراضي</option>'
+        + f'<option value="price_asc"{" selected" if sort == "price_asc" else ""}>الأقل سعراً</option>'
+        + f'<option value="price_desc"{" selected" if sort == "price_desc" else ""}>الأعلى سعراً</option>'
+        + f'<option value="newest"{" selected" if sort == "newest" else ""}>الأحدث</option>'
+        + '</select>'
+        + '</form>'
     )
-    heading_title = f"{html.escape(brand)}" if brand else (html.escape(_CAT_LABELS.get(category, category)) if category else "📦 جميع المنتجات")
-    page_note = "" if group_mode else f'<span class="muted">صفحة {page} من {total_pages}</span>'
     body = f"""
 {_alerts_html(request)}
-<form method="get" action="/store" class="row" style="margin:6px 0 8px">
-  <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، ThinkPad، راوتر، كاميرا، أو كود SKU..." style="flex:1;min-width:200px">
-  {'<input type="hidden" name="category" value="' + html.escape(category) + '">' if category else ''}
-  {'<input type="hidden" name="brand" value="' + html.escape(brand) + '">' if brand else ''}
-  <select name="sort" aria-label="الترتيب">
-    <option value=""{' selected' if not sort else ''}>الترتيب: الافتراضي</option>
-    <option value="price_asc"{' selected' if sort == 'price_asc' else ''}>الأقل سعراً</option>
-    <option value="price_desc"{' selected' if sort == 'price_desc' else ''}>الأعلى سعراً</option>
-    <option value="newest"{' selected' if sort == 'newest' else ''}>الأحدث</option>
-  </select>
-  <label style="font-size:13px"><input type="checkbox" name="in_stock" value="1"{' checked' if in_stock else ''}> المتوفر فقط</label>
-  <button type="submit">تطبيق</button>
-</form>
+<section class="hero">
+  <h1>{html.escape(settings.store_name)}</h1>
+  <p class="hero-sub">لابتوبات، شبكات، كاميرات مراقبة، وقطع كمبيوتر أصلية مع دعم فني مباشر.</p>
+  <form method="get" action="/store" class="hero-form">
+    <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، ThinkPad، راوتر، أو كاميرا...">
+    {'<input type="hidden" name="category" value="' + html.escape(category) + '">' if category else ''}
+    {'<input type="hidden" name="brand" value="' + html.escape(brand) + '">' if brand else ''}
+    <button type="submit">بحث</button>
+    <a class="btn btn-outline" href="/store/guide">اختر جهازك الذكي</a>
+  </form>
+</section>
 <div class="pills">{pills}</div>
 {brand_pills_html}
-{guide_cta if show_showcase or category == 'Laptops' else ''}
 {showcase_html}
-<div class="section-head"><h2>{heading_title} ({total_products})</h2>{page_note}</div>
+<div class="section-head">
+  <h2>{heading_title} <span class="muted" style="font-weight:500">({total_products})</span></h2>
+  {sort_bar}
+</div>
 {catalog_html}
 {pager_html}
 {missing_box}
@@ -962,22 +992,22 @@ async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
         sku_esc = html.escape(p.sku)
         quick = _extract_quick_specs(p)
         wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
-        stock_badge = '<span class="badge badge-low">كمية محدودة</span>' if p.stock_qty <= 3 else '<span class="badge badge-ok">متوفر</span>'
+        status_html = '<span class="status-dot dot-low"><i></i>كمية محدودة</span>' if p.stock_qty <= 3 else '<span class="status-dot dot-ok"><i></i>متوفر</span>'
         rec_cards += f"""<div class="card">
   <div>
     <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url)}</a>
-    <div class="row" style="justify-content:space-between;margin-bottom:6px">
-      <span class="badge">{html.escape(p.brand)}</span>
-      {stock_badge}
+    <div class="card-meta">
+      <span>{html.escape(p.brand)}</span>
+      {status_html}
     </div>
     <h3><a href="/store/item/{sku_esc}">{html.escape(p.name)}</a></h3>
-    {f'<div class="muted" style="margin-top:4px">{html.escape(quick)}</div>' if quick else f'<div class="muted">{html.escape((p.description or "")[:75])}</div>'}
+    {f'<div class="muted" style="margin-top:4px">{html.escape(quick)}</div>' if quick else ''}
   </div>
   <div>
     <div class="price">{_fmt_price_html(p.price_usd)}</div>
     <div class="card-actions">
-      <form method="post" action="/store/cart/add"><input type="hidden" name="sku" value="{sku_esc}"><button type="submit">➕ أضف للسلة</button></form>
-      <a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener">💬 واتساب</a>
+      <form method="post" action="/store/cart/add"><input type="hidden" name="sku" value="{sku_esc}"><button type="submit">أضف للسلة</button></form>
+      <a class="btn btn-wa" href="{wa_url}" target="_blank" rel="noopener">واتساب</a>
     </div>
   </div>
 </div>"""
