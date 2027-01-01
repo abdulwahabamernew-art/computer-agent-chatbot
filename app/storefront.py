@@ -300,6 +300,7 @@ def _layout(
     --shadow:0 2px 10px rgba(0,0,0,.3);
   }}
   * {{ box-sizing:border-box; }}
+  [hidden] {{ display:none !important; }}
   html, body {{ width:100%; max-width:100%; overflow-x:clip; }}
   img {{ max-width:100%; }}
   body {{ font-family:"IBM Plex Sans Arabic", system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.55; -webkit-font-smoothing:antialiased; }}
@@ -1109,40 +1110,46 @@ def _extract_quick_specs(p: Product) -> str:
 @router.get("/guide", response_class=HTMLResponse)
 async def store_guide(request: Request, use: str = "", budget: str = ""):
     active_use = use.strip() if use.strip() in GUIDE_PROFILES else ""
+    active_budget = budget.strip() if budget.strip() in ("eco", "mid", "pro") else ""
     profile = GUIDE_PROFILES.get(active_use) if active_use else None
 
     with SessionLocal() as db:
         customer = _get_current_customer(request, db)
         cc = _cart_count(db, customer)
-        all_active = (
-            db.query(Product).filter(Product.is_active.is_(True), Product.stock_qty > 0).all()
-            if profile
-            else []
-        )
+        all_active = db.query(Product).filter(Product.is_active.is_(True), Product.stock_qty > 0).all()
 
-    inline_details_html = ""
-    if profile:
+    chevron_svg = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5L10 12.5L15 7.5"/></svg>'
+
+    def _matches_budget(price_usd: float, bval: str) -> bool:
+        if bval == "eco":
+            return price_usd <= 450
+        if bval == "mid":
+            return 450 < price_usd <= 950
+        if bval == "pro":
+            return price_usd > 950
+        return True
+
+    grid_items_html = []
+    for key, cfg in GUIDE_PROFILES.items():
+        is_act = key == active_use
+        tile_href = "/store/guide" if is_act else f"/store/guide?use={key}"
+        cta_label = "إغلاق هذا التبويب" if is_act else "عرض المواصفات والأجهزة"
+
         candidates = [
             p for p in all_active
-            if p.category in profile["categories"] or _score_product_for_profile(p, profile) >= 8
+            if p.category in cfg["categories"] or _score_product_for_profile(p, cfg) >= 8
         ]
-        if budget == "eco":
-            candidates = [p for p in candidates if float(p.price_usd) <= 450]
-        elif budget == "mid":
-            candidates = [p for p in candidates if 450 < float(p.price_usd) <= 950]
-        elif budget == "pro":
-            candidates = [p for p in candidates if float(p.price_usd) > 950]
+        candidates.sort(key=lambda p: (-_score_product_for_profile(p, cfg), float(p.price_usd)))
+        # Keep up to 16 best candidates so instant client-side budget filtering always has rich matches
+        recs = candidates[:16]
 
-        candidates.sort(key=lambda p: (-_score_product_for_profile(p, profile), float(p.price_usd)))
-        recs = candidates[:8]
-
-        spec_items = "".join(f"<li>{html.escape(s)}</li>" for s in profile["specs"])
+        spec_items = "".join(f"<li>{html.escape(s)}</li>" for s in cfg["specs"])
         wa_consult = html.escape(
-            f"https://wa.me/{_WHATSAPP_NUMBER}?text=" + quote(f"مرحباً {settings.store_name}، أريد استشارة لاختيار جهاز مناسب لـ: {profile['title']}")
+            f"https://wa.me/{_WHATSAPP_NUMBER}?text=" + quote(f"مرحباً {settings.store_name}، أريد استشارة لاختيار جهاز مناسب لـ: {cfg['title']}")
         )
-
+        cur_budget = active_budget if is_act else ""
         budget_pills = "".join(
-            f'<a class="pill{" active" if budget == bval else ""}" href="/store/guide?use={active_use}{("&budget=" + bval) if bval else ""}#guide-result">{blbl}</a>'
+            f'<button type="button" class="pill{" active" if cur_budget == bval else ""}" data-guide-budget="{bval}">{blbl}</button>'
             for bval, blbl in [
                 ("", "كل الميزانيات"),
                 ("eco", "اقتصادي (حتى $450)"),
@@ -1152,12 +1159,17 @@ async def store_guide(request: Request, use: str = "", budget: str = ""):
         )
 
         rec_cards = ""
+        visible_count = 0
         for p in recs:
+            price_val = float(p.price_usd)
+            show_card = _matches_budget(price_val, cur_budget) and visible_count < 8
+            if show_card:
+                visible_count += 1
             sku_esc = html.escape(p.sku)
             quick = _extract_quick_specs(p)
             wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
             status_html = '<span class="status-dot dot-low"><i></i>كمية محدودة</span>' if p.stock_qty <= 3 else '<span class="status-dot dot-ok"><i></i>متوفر</span>'
-            rec_cards += f"""<div class="card">
+            rec_cards += f"""<div class="card" data-price="{price_val:.2f}"{"" if show_card else " hidden"}>
   <div>
     <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url, subcategory=p.subcategory or "", sku=p.sku)}</a>
     <div class="card-meta">
@@ -1176,52 +1188,142 @@ async def store_guide(request: Request, use: str = "", budget: str = ""):
   </div>
 </div>"""
 
-        inline_details_html = f"""<div id="guide-result" class="guide-panel-inline">
+        browse_href = "/store?category=Cameras" if key == "cameras" else ("/store?category=Networking" if key == "networking" else "/store?category=Laptops&group=brand")
+        browse_lbl = "📹 تصفّح جميع الكاميرات" if key == "cameras" else ("🌐 تصفّح أجهزة الشبكات" if key == "networking" else "📂 تصفّح اللابتوبات حسب الشركة")
+        empty_hidden = "" if visible_count == 0 else " hidden"
+
+        panel_html = f"""<div id="guide-panel-{key}" class="guide-panel-inline" data-guide-panel="{key}"{"" if is_act else " hidden"}>
   <div class="panel" style="border-color:var(--brand);margin-top:4px">
     <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:6px">
-      <h2 style="margin:0">{profile["icon"]} {html.escape(profile["title"])}</h2>
-      <a class="btn btn-outline" href="/store/guide" style="padding:6px 12px;font-size:12.5px">✕ إغلاق والعودة للخيارات</a>
+      <h2 style="margin:0">{cfg["icon"]} {html.escape(cfg["title"])}</h2>
+      <a class="btn btn-outline" href="/store/guide" data-guide-close="{key}" style="padding:6px 12px;font-size:12.5px">✕ إغلاق</a>
     </div>
-    <p style="margin:6px 0">{html.escape(profile["summary"])}</p>
+    <p style="margin:6px 0">{html.escape(cfg["summary"])}</p>
     <b style="font-size:14px">المواصفات الموصى بها:</b>
     <ul class="spec-list">{spec_items}</ul>
     <div class="row" style="margin-top:12px">
       <a class="btn btn-green" href="{wa_consult}" target="_blank" rel="noopener">💬 استشر فريقنا مجاناً عبر واتساب</a>
-      <a class="btn btn-gray" href="/store?category=Laptops&group=brand">📂 تصفّح اللابتوبات حسب الشركة</a>
+      <a class="btn btn-gray" href="{browse_href}">{browse_lbl}</a>
     </div>
   </div>
-  <div class="pills">{budget_pills}</div>
-  <div class="section-head" style="margin-top:8px"><h2>✨ أفضل الترشيحات المتوفرة لك ({len(recs)})</h2></div>
-  <div class="grid" style="margin-bottom:10px">{rec_cards or '<div class="panel">لا توجد أجهزة ضمن هذا النطاق السعري حالياً — جرّب اختيار «كل الميزانيات» أو استشرنا عبر واتساب.</div>'}</div>
+  <div class="pills" data-budget-bar="{key}">{budget_pills}</div>
+  <div class="section-head" style="margin-top:8px"><h2>✨ أفضل الترشيحات المتوفرة لك (<span data-rec-count>{visible_count}</span>)</h2></div>
+  <div class="grid" data-rec-grid style="margin-bottom:10px">{rec_cards}</div>
+  <div class="panel" data-rec-empty{empty_hidden}>لا توجد أجهزة ضمن هذا النطاق السعري حالياً — جرّب اختيار «كل الميزانيات» أو استشرنا عبر واتساب.</div>
   <div style="text-align:center;margin:10px 0 6px">
-    <a class="btn btn-outline" href="/store/guide">▲ إغلاق هذا التبويب وعرض باقي الخيارات</a>
+    <a class="btn btn-outline" href="/store/guide" data-guide-close="{key}">▲ إغلاق هذا التبويب وعرض باقي الخيارات</a>
   </div>
 </div>"""
 
-    # Render each tile: clicking an open tile closes it (/store/guide); clicking a closed tile opens it below
-    chevron_svg = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5L10 12.5L15 7.5"/></svg>'
-    grid_items_html = []
-    for key, cfg in GUIDE_PROFILES.items():
-        is_act = key == active_use
-        tile_href = "/store/guide" if is_act else f"/store/guide?use={key}{('&budget=' + quote(budget)) if budget else ''}#guide-result"
-        cta_label = "إغلاق هذا التبويب" if is_act else "عرض المواصفات والأجهزة"
         grid_items_html.append(
-            f'<a class="guide-tile{" active" if is_act else ""}" href="{tile_href}">'
+            f'<a class="guide-tile{" active" if is_act else ""}" href="{tile_href}" '
+            f'data-guide-toggle="{key}" aria-expanded="{"true" if is_act else "false"}" aria-controls="guide-panel-{key}">'
             f'<div class="guide-tile-top">'
             f'<span class="ico">{cfg["icon"]}</span>'
             f'<b>{html.escape(cfg["title"])}</b>'
             f'<span class="muted">{html.escape(cfg["short"])}</span>'
             f'</div>'
-            f'<span class="guide-cta"><span>{cta_label}</span>{chevron_svg}</span>'
+            f'<span class="guide-cta"><span data-cta-label>{cta_label}</span>{chevron_svg}</span>'
             f'</a>'
         )
-        if is_act:
-            grid_items_html.append(inline_details_html)
+        grid_items_html.append(panel_html)
+
+    guide_js = """<script>
+(function(){
+  var tiles = document.querySelectorAll('[data-guide-toggle]');
+  var panels = document.querySelectorAll('[data-guide-panel]');
+
+  function setTileState(key, open){
+    var tile = document.querySelector('[data-guide-toggle="' + key + '"]');
+    var panel = document.querySelector('[data-guide-panel="' + key + '"]');
+    if (!tile || !panel) return;
+    tile.classList.toggle('active', open);
+    tile.setAttribute('aria-expanded', open ? 'true' : 'false');
+    tile.setAttribute('href', open ? '/store/guide' : '/store/guide?use=' + key);
+    var lbl = tile.querySelector('[data-cta-label]');
+    if (lbl) lbl.textContent = open ? 'إغلاق هذا التبويب' : 'عرض المواصفات والأجهزة';
+    panel.hidden = !open;
+  }
+
+  function closeAll(){
+    tiles.forEach(function(t){ setTileState(t.getAttribute('data-guide-toggle'), false); });
+    if (window.history && history.replaceState) {
+      history.replaceState(null, '', '/store/guide');
+    }
+  }
+
+  tiles.forEach(function(tile){
+    tile.addEventListener('click', function(e){
+      e.preventDefault();
+      var key = tile.getAttribute('data-guide-toggle');
+      var isOpen = tile.classList.contains('active');
+      if (isOpen) {
+        setTileState(key, false);
+        if (window.history && history.replaceState) {
+          history.replaceState(null, '', '/store/guide');
+        }
+        return;
+      }
+      tiles.forEach(function(t){ setTileState(t.getAttribute('data-guide-toggle'), false); });
+      setTileState(key, true);
+      if (window.history && history.replaceState) {
+        history.replaceState(null, '', '/store/guide?use=' + key);
+      }
+      var panel = document.querySelector('[data-guide-panel="' + key + '"]');
+      if (panel && panel.scrollIntoView) {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-guide-close]').forEach(function(btn){
+    btn.addEventListener('click', function(e){
+      e.preventDefault();
+      var key = btn.getAttribute('data-guide-close');
+      closeAll();
+      var tile = document.querySelector('[data-guide-toggle="' + key + '"]');
+      if (tile && tile.scrollIntoView) {
+        tile.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-budget-bar]').forEach(function(bar){
+    var key = bar.getAttribute('data-budget-bar');
+    var panel = document.querySelector('[data-guide-panel="' + key + '"]');
+    if (!panel) return;
+    var btns = bar.querySelectorAll('[data-guide-budget]');
+    var cards = panel.querySelectorAll('[data-rec-grid] .card');
+    var countEl = panel.querySelector('[data-rec-count]');
+    var emptyEl = panel.querySelector('[data-rec-empty]');
+    btns.forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var bval = btn.getAttribute('data-guide-budget');
+        btns.forEach(function(b){ b.classList.toggle('active', b === btn); });
+        var shown = 0;
+        cards.forEach(function(card){
+          var price = parseFloat(card.getAttribute('data-price') || '0');
+          var ok = (bval === '') || (bval === 'eco' && price <= 450) || (bval === 'mid' && price > 450 && price <= 950) || (bval === 'pro' && price > 950);
+          if (ok && shown < 8) {
+            card.hidden = false;
+            shown++;
+          } else {
+            card.hidden = true;
+          }
+        });
+        if (countEl) countEl.textContent = String(shown);
+        if (emptyEl) emptyEl.hidden = shown > 0;
+      });
+    });
+  });
+})();
+</script>"""
 
     body = f"""
 <h1>🧭 مساعد اختيار الجهاز المناسب</h1>
-<p class="muted" style="margin-top:0">اختر مجال استخدامك، وستظهر لك المواصفات المناسبة وأفضل الأجهزة المتوفرة <b>تحته مباشرةً</b> — ويمكنك الضغط على نفس الخيار أو زر «إغلاق» للرجوع إلى باقي الخيارات في أي وقت:</p>
+<p class="muted" style="margin-top:0">اضغط على أي خيار لتفتح قائمته فوراً تحته، واضغط عليه مرة أخرى لإغلاقها:</p>
 <div class="guide-grid">{"".join(grid_items_html)}</div>
+{guide_js}
 """
     page_title = f"مساعد الاختيار: {profile['title']}" if profile else "مساعد اختيار الجهاز المناسب"
     page_desc = (
