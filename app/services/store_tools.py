@@ -84,20 +84,22 @@ BUNDLES = {
 
 
 def get_best_sellers(db: Session, limit: int = 8) -> dict:
-    products = []
-    for sku in BEST_SELLER_SKUS[:limit]:
-        p = db.query(Product).filter(Product.sku == sku, Product.is_active.is_(True)).first()
-        if p:
-            products.append(serialize_product(p))
+    target_skus = BEST_SELLER_SKUS[:limit]
+    rows = db.query(Product).filter(Product.sku.in_(target_skus), Product.is_active.is_(True)).all()
+    by_sku = {p.sku: p for p in rows}
+    products = [serialize_product(by_sku[sku]) for sku in target_skus if sku in by_sku]
     return {"ok": True, "products": products}
 
 
 def get_bundles(db: Session) -> dict:
+    all_skus = list({sku for b in BUNDLES.values() for sku in b["skus"]})
+    rows = db.query(Product).filter(Product.sku.in_(all_skus), Product.is_active.is_(True)).all()
+    by_sku = {p.sku: p for p in rows}
     bundles = []
     for key, b in BUNDLES.items():
         items, total, complete = [], 0.0, True
         for sku in b["skus"]:
-            p = db.query(Product).filter(Product.sku == sku, Product.is_active.is_(True)).first()
+            p = by_sku.get(sku)
             if p:
                 items.append(serialize_product(p))
                 total += p.price_usd

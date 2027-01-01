@@ -369,9 +369,35 @@ async def store_home(
             query = query.order_by(Product.stock_qty.desc(), Product.category.asc(), Product.name.asc())
         products = query.all()
         show_showcase = not q.strip() and not category and not in_stock and not sort
-        best_sellers = store_tools.get_best_sellers(db, limit=4).get("products", []) if show_showcase else []
-        low_offers = (store_tools.get_offers(db).get("low_stock") or [])[:4] if show_showcase else []
-        bundles_preview = store_tools.get_bundles(db).get("bundles", [])[:3] if show_showcase else []
+        if show_showcase:
+            # Compute showcase sections in memory from already-fetched active products (0 extra DB queries)
+            by_sku = {p.sku: p for p in products}
+            best_sellers = [
+                store_tools.serialize_product(by_sku[sku])
+                for sku in store_tools.BEST_SELLER_SKUS[:4]
+                if sku in by_sku
+            ]
+            low_offers = [
+                store_tools.serialize_product(p)
+                for p in sorted(
+                    (p for p in products if 1 <= p.stock_qty <= 3),
+                    key=lambda x: (x.stock_qty, -x.price_usd),
+                )[:4]
+            ]
+            bundles_preview = []
+            for key, b in list(store_tools.BUNDLES.items())[:3]:
+                b_items = [store_tools.serialize_product(by_sku[s]) for s in b["skus"] if s in by_sku]
+                bundles_preview.append({
+                    "key": key,
+                    "name": b["name"],
+                    "note": b["note"],
+                    "items": b_items,
+                    "total_usd": round(sum(it["price_usd"] for it in b_items), 2),
+                })
+        else:
+            best_sellers = []
+            low_offers = []
+            bundles_preview = []
 
     sort_qs = f"&sort={quote(sort)}" if sort else ""
     pills = f'<a class="pill{" active" if not category else ""}" href="/store{("?sort=" + quote(sort)) if sort else ""}">الكل</a>'
