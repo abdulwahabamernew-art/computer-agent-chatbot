@@ -129,6 +129,7 @@ def _page(title: str, body: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)} — {html.escape(settings.store_name)}</title>
+<link rel="icon" type="image/jpeg" href="/static/images/logo.jpg">
 <style>
   body {{ font-family: system-ui, Tahoma, sans-serif; background:#f4f6fb; color:#1c2434; margin:0; padding:20px; }}
   .wrap {{ max-width:1180px; margin:0 auto; }}
@@ -164,7 +165,8 @@ def _page(title: str, body: str) -> str:
 </style>
 </head>
 <body><div class="wrap">
-<nav>
+<nav style="align-items:center">
+  <img src="/static/images/logo.jpg" alt="{html.escape(settings.store_name)}" style="width:32px;height:32px;border-radius:8px;object-fit:cover;margin-left:4px">
   <a href="/admin">📊 الرئيسية</a>
   <a href="/admin/orders">📦 الطلبات</a>
   <a href="/admin/products">🧩 المنتجات</a>

@@ -187,8 +187,8 @@ def _layout(
 ) -> str:
     og_desc = description or f"تصفّح لابتوبات، شبكات، كاميرات مراقبة، وقطع كمبيوتر في {settings.store_name}. خدمة العملاء: 777729304 | 771499499"
     og_title = f"{title} — {settings.store_name}"
-    safe_og_img = _safe_image_url(og_image)
-    og_img_meta = f'<meta property="og:image" content="{html.escape(safe_og_img)}">' if safe_og_img else ""
+    safe_og_img = _safe_image_url(og_image) or f"{get_public_base_url()}/static/images/logo.jpg"
+    og_img_meta = f'<meta property="og:image" content="{html.escape(safe_og_img)}">'
     user_html = (
         f'<span class="user-pill">👤 {html.escape(customer.full_name or "عميل")}</span> '
         f'<a class="nav-link" href="/store/logout">خروج</a>'
@@ -202,6 +202,8 @@ def _layout(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(og_title)}</title>
+<link rel="icon" type="image/jpeg" href="/static/images/logo.jpg">
+<link rel="apple-touch-icon" href="/static/images/logo.jpg">
 <meta name="description" content="{html.escape(og_desc)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{html.escape(settings.store_name)}">
@@ -217,7 +219,9 @@ def _layout(
   body {{ font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.5; }}
   header {{ background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; }}
   .topbar {{ max-width:1180px; margin:0 auto; padding:12px 18px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }}
-  .logo {{ font-size:20px; font-weight:800; color:var(--ink); text-decoration:none; }}
+  .logo {{ display:flex; align-items:center; gap:10px; font-size:19px; font-weight:800; color:var(--ink); text-decoration:none; line-height:1.15; }}
+  .logo img {{ width:42px; height:42px; border-radius:10px; object-fit:cover; background:#000; border:1px solid #e2e8f0; }}
+  .logo small {{ display:block; font-size:11px; font-weight:500; color:var(--muted); }}
   nav {{ display:flex; flex-wrap:wrap; gap:12px; align-items:center; }}
   .nav-link {{ color:var(--brand); text-decoration:none; font-weight:600; font-size:14px; white-space:nowrap; }}
   .nav-link:hover {{ text-decoration:underline; }}
@@ -276,7 +280,7 @@ def _layout(
 </head>
 <body>
 <header><div class="topbar">
-  <a class="logo" href="/store">💻 {html.escape(settings.store_name)}</a>
+  <a class="logo" href="/store"><img src="/static/images/logo.jpg" alt="{html.escape(settings.store_name)}"><span>{html.escape(settings.store_name)}<small>لخدمات الكمبيوتر وأنظمة الحماية</small></span></a>
   <nav>
     <a class="nav-link" href="/store">المنتجات</a>
     <a class="nav-link" href="/store/bundles">🎁 الباقات</a>
