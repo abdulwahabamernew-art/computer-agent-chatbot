@@ -401,13 +401,20 @@ def _layout(
   .fab-tg {{ background:#229ed9; }}
   .mobile-nav {{ display:none; position:fixed; bottom:0; left:0; right:0; background:var(--header); border-top:1px solid var(--line); z-index:40; justify-content:space-around; padding:8px 4px calc(8px + env(safe-area-inset-bottom)); }}
   .mobile-nav a {{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:600; color:var(--nav-ink); text-decoration:none; padding:2px 8px; }}
-  .guide-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:12px; margin:16px 0 22px; }}
-  .guide-tile {{ display:block; background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:16px; text-decoration:none; color:var(--ink); transition:border-color .15s; box-shadow:var(--shadow); }}
-  .guide-tile:hover {{ border-color:var(--brand); }}
+  .guide-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(238px, 1fr)); gap:14px; margin:16px 0 22px; }}
+  .guide-tile {{ display:flex; flex-direction:column; justify-content:space-between; gap:14px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; text-decoration:none; color:var(--ink); transition:border-color .15s, transform .15s; box-shadow:var(--shadow); }}
+  .guide-tile:hover {{ border-color:var(--brand); transform:translateY(-2px); }}
+  .guide-tile:hover .guide-cta {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
   .guide-tile.active {{ border-color:var(--brand); background:var(--badge-bg); }}
   .guide-panel-inline {{ grid-column:1 / -1; scroll-margin-top:86px; }}
-  .guide-tile .ico {{ font-size:24px; display:block; margin-bottom:6px; }}
-  .guide-tile b {{ font-size:14.5px; display:block; margin-bottom:4px; }}
+  .guide-tile-top {{ display:flex; flex-direction:column; gap:4px; }}
+  .guide-tile .ico {{ font-size:26px; display:inline-flex; align-items:center; justify-content:center; width:46px; height:46px; border-radius:12px; background:var(--surface); border:1px solid var(--line); margin-bottom:6px; }}
+  .guide-tile b {{ font-size:15px; font-weight:700; line-height:1.4; display:block; }}
+  .guide-tile .muted {{ font-size:13px; line-height:1.45; }}
+  .guide-cta {{ display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:10px 14px; border-radius:10px; background:var(--surface); border:1px solid var(--line); color:var(--ink); font-size:13.5px; font-weight:600; transition:background .15s, color .15s, border-color .15s; }}
+  .guide-cta svg {{ width:18px; height:18px; flex-shrink:0; transition:transform .15s; }}
+  .guide-tile.active .guide-cta {{ background:var(--brand); border-color:var(--brand); color:#fff; }}
+  .guide-tile.active .guide-cta svg {{ transform:rotate(180deg); }}
   .spec-list {{ margin:8px 0 0; padding-right:18px; }}
   .spec-list li {{ margin-bottom:5px; font-size:14px; color:var(--ink); }}
   .trust-strip {{ display:flex; flex-wrap:wrap; justify-content:center; gap:24px; color:var(--muted); font-size:13px; margin-bottom:14px; }}
@@ -1192,16 +1199,21 @@ async def store_guide(request: Request, use: str = "", budget: str = ""):
 </div>"""
 
     # Render each tile: clicking an open tile closes it (/store/guide); clicking a closed tile opens it below
+    chevron_svg = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7.5L10 12.5L15 7.5"/></svg>'
     grid_items_html = []
     for key, cfg in GUIDE_PROFILES.items():
         is_act = key == active_use
         tile_href = "/store/guide" if is_act else f"/store/guide?use={key}{('&budget=' + quote(budget)) if budget else ''}#guide-result"
-        arrow = "▲ اضغط للإغلاق" if is_act else "▼ اضغط للعرض"
+        cta_label = "إغلاق هذا التبويب" if is_act else "عرض المواصفات والأجهزة"
         grid_items_html.append(
             f'<a class="guide-tile{" active" if is_act else ""}" href="{tile_href}">'
+            f'<div class="guide-tile-top">'
             f'<span class="ico">{cfg["icon"]}</span>'
             f'<b>{html.escape(cfg["title"])}</b>'
-            f'<span class="muted">{html.escape(cfg["short"])} • {arrow}</span></a>'
+            f'<span class="muted">{html.escape(cfg["short"])}</span>'
+            f'</div>'
+            f'<span class="guide-cta"><span>{cta_label}</span>{chevron_svg}</span>'
+            f'</a>'
         )
         if is_act:
             grid_items_html.append(inline_details_html)
