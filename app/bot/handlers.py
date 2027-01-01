@@ -1063,14 +1063,15 @@ async def _run_agent_with_typing(
     async def _send_typing_once() -> None:
         try:
             await bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
-        except Exception:
-            pass  # Typing indicator is cosmetic; never let it abort the agent run
+        except Exception as exc:
+            logger.warning("Failed to send typing action for chat %s: %s", chat_id, exc)
 
     async def _typing_loop() -> None:
         while True:
-            await _send_typing_once()
             await asyncio.sleep(4.0)
+            await _send_typing_once()
 
+    await _send_typing_once()
     typing_task = asyncio.create_task(_typing_loop())
     try:
         return await asyncio.to_thread(
