@@ -10,6 +10,7 @@ Completely separate from /admin:
 import hashlib
 import hmac
 import html
+import json
 import logging
 import os
 import secrets
@@ -335,6 +336,15 @@ def _layout(
   .mobile-nav {{ display:none; position:fixed; bottom:0; left:0; right:0; background:var(--header); border-top:1px solid var(--line); z-index:40; justify-content:space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow:0 -2px 12px rgba(0,0,0,.2); }}
   .mobile-nav a {{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:var(--nav-ink); text-decoration:none; padding:2px 8px; }}
   .mobile-nav a.active {{ color:var(--link-hover); }}
+  .guide-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:10px; margin:14px 0 20px; }}
+  .guide-tile {{ display:block; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; text-decoration:none; color:var(--ink); transition:border-color .15s, transform .12s; box-shadow:var(--shadow); }}
+  .guide-tile:hover {{ border-color:var(--brand); transform:translateY(-2px); }}
+  .guide-tile.active {{ border-color:var(--brand); background:var(--badge-bg); }}
+  .guide-tile .ico {{ font-size:26px; display:block; margin-bottom:6px; }}
+  .guide-tile b {{ font-size:14.5px; display:block; margin-bottom:3px; }}
+  .spec-list {{ margin:8px 0 0; padding-right:18px; }}
+  .spec-list li {{ margin-bottom:5px; font-size:14px; }}
+  .cta-guide {{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:var(--badge-bg); border:1px solid var(--brand); border-radius:12px; padding:10px 14px; margin:10px 0 14px; }}
   footer {{ margin-top:34px; padding:16px 0 24px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
   footer strong {{ color:var(--ink); }}
   @media (max-width: 720px) {{
@@ -361,6 +371,7 @@ def _layout(
   <nav>
     <span class="desktop-nav" style="display:flex;gap:12px;align-items:center">
       <a class="nav-link" href="/store">المنتجات</a>
+      <a class="nav-link" href="/store/guide">🧭 اختر جهازك</a>
       <a class="nav-link" href="/store/bundles">🎁 الباقات</a>
       <a class="nav-link" href="/store/policies">❓ السياسات</a>
       <a class="nav-link" href="/store/cart">🛒 سلتي{cart_badge}</a>
@@ -406,6 +417,7 @@ def _layout(
 </script>
 <nav class="mobile-nav" aria-label="التنقل السريع">
   <a href="/store">🏠<span>الرئيسية</span></a>
+  <a href="/store/guide">🧭<span>اختر جهازك</span></a>
   <a href="/store/bundles">🎁<span>الباقات</span></a>
   <a href="/store/cart">🛒<span>سلتي{cart_badge}</span></a>
   <a href="/store/orders">📦<span>طلباتي</span></a>
@@ -454,12 +466,61 @@ async def store_logout():
 _STORE_PAGE_SIZE = 16
 
 
+def _laptop_group_key(p: Product) -> str:
+    """Group Lenovo ThinkPads into their own dedicated series section."""
+    if p.category == "Laptops" and (p.brand or "").strip().lower() == "lenovo" and "thinkpad" in (p.name or "").lower():
+        return "Lenovo ThinkPad"
+    return (p.brand or "").strip() or "أخرى"
+
+
+def _render_product_card(p: Product) -> str:
+    if p.stock_qty <= 0:
+        stock_badge = '<span class="badge badge-out">غير متوفر حالياً</span>'
+        add_btn = '<button disabled>غير متوفر</button>'
+    elif p.stock_qty <= 3:
+        stock_badge = '<span class="badge badge-low">كمية محدودة</span>'
+        add_btn = (
+            f'<form method="post" action="/store/cart/add">'
+            f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
+            f'<button type="submit">➕ أضف للسلة</button></form>'
+        )
+    else:
+        stock_badge = '<span class="badge badge-ok">متوفر</span>'
+        add_btn = (
+            f'<form method="post" action="/store/cart/add">'
+            f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
+            f'<button type="submit">➕ أضف للسلة</button></form>'
+        )
+    sku_esc = html.escape(p.sku)
+    wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
+    return f"""<div class="card">
+  <div>
+    <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url)}</a>
+    <div class="row" style="justify-content:space-between;margin-bottom:6px">
+      <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
+      {stock_badge}
+    </div>
+    <h3><a href="/store/item/{sku_esc}">{html.escape(p.name)}</a></h3>
+    <div class="muted">{html.escape(p.brand)} • كود: {sku_esc}</div>
+  </div>
+  <div>
+    <div class="price">{_fmt_price_html(p.price_usd)}</div>
+    <div class="card-actions">
+      {add_btn}
+      <a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener">💬 واتساب</a>
+    </div>
+  </div>
+</div>"""
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def store_home(
     request: Request,
     q: str = "",
     category: str = "",
+    brand: str = "",
+    group: str = "",
     in_stock: int = 0,
     sort: str = "",
     page: int = 1,
@@ -470,29 +531,52 @@ async def store_home(
         all_cats = sorted({
             r[0] for r in db.query(Product.category).filter(Product.is_active.is_(True)).distinct().all() if r[0]
         })
-        query = db.query(Product).filter(Product.is_active.is_(True))
+        cat_q = db.query(Product).filter(Product.is_active.is_(True))
         if category:
-            query = query.filter(Product.category == category)
+            cat_q = cat_q.filter(Product.category == category)
+        cat_products = cat_q.all()
+
+        brand_counts: dict[str, int] = {}
+        thinkpad_count = 0
+        for p in cat_products:
+            b = (p.brand or "").strip()
+            if b:
+                brand_counts[b] = brand_counts.get(b, 0) + 1
+            if p.category == "Laptops" and b.lower() == "lenovo" and "thinkpad" in (p.name or "").lower():
+                thinkpad_count += 1
+
+        products = cat_products
+        if brand:
+            if brand == "Lenovo ThinkPad":
+                products = [p for p in products if (p.brand or "").strip().lower() == "lenovo" and "thinkpad" in (p.name or "").lower()]
+            else:
+                b_low = brand.strip().lower()
+                products = [p for p in products if (p.brand or "").strip().lower() == b_low]
         if in_stock:
-            query = query.filter(Product.stock_qty > 0)
+            products = [p for p in products if p.stock_qty > 0]
         if q.strip():
-            like = f"%{q.strip()}%"
-            query = query.filter(
-                (Product.name.ilike(like)) | (Product.brand.ilike(like)) | (Product.sku.ilike(like)) | (Product.description.ilike(like))
-            )
+            ql = q.strip().lower()
+            products = [
+                p for p in products
+                if ql in (p.name or "").lower()
+                or ql in (p.brand or "").lower()
+                or ql in (p.sku or "").lower()
+                or ql in (p.description or "").lower()
+            ]
         if sort == "price_asc":
-            query = query.order_by(Product.price_usd.asc(), Product.name.asc())
+            products.sort(key=lambda p: (float(p.price_usd), p.name))
         elif sort == "price_desc":
-            query = query.order_by(Product.price_usd.desc(), Product.name.asc())
+            products.sort(key=lambda p: (-float(p.price_usd), p.name))
         elif sort == "newest":
-            query = query.order_by(Product.id.desc())
+            products.sort(key=lambda p: -p.id)
         else:
-            query = query.order_by(Product.stock_qty.desc(), Product.category.asc(), Product.name.asc())
-        products = query.all()
+            products.sort(key=lambda p: (-p.stock_qty, p.category, p.name))
+
         total_products = len(products)
-        total_pages = max(1, (total_products + _STORE_PAGE_SIZE - 1) // _STORE_PAGE_SIZE)
+        group_mode = group == "brand"
+        total_pages = 1 if group_mode else max(1, (total_products + _STORE_PAGE_SIZE - 1) // _STORE_PAGE_SIZE)
         page = max(1, min(page, total_pages))
-        show_showcase = not q.strip() and not category and not in_stock and not sort and page == 1
+        show_showcase = not q.strip() and not category and not brand and not group_mode and not in_stock and not sort and page == 1
         if show_showcase:
             by_sku = {p.sku: p for p in products}
             best_sellers = [
@@ -521,62 +605,72 @@ async def store_home(
             best_sellers = []
             low_offers = []
             bundles_preview = []
-        start_idx = (page - 1) * _STORE_PAGE_SIZE
-        page_products = products[start_idx : start_idx + _STORE_PAGE_SIZE]
+
+        if group_mode:
+            page_products = products
+        else:
+            start_idx = (page - 1) * _STORE_PAGE_SIZE
+            page_products = products[start_idx : start_idx + _STORE_PAGE_SIZE]
 
     sort_qs = f"&sort={quote(sort)}" if sort else ""
     pills = f'<a class="pill{" active" if not category else ""}" href="/store{("?sort=" + quote(sort)) if sort else ""}">الكل</a>'
     for c in all_cats:
         lbl = _CAT_LABELS.get(c, c)
-        pills += f'<a class="pill{" active" if c == category else ""}" href="/store?category={quote(c)}{sort_qs}">{html.escape(lbl)}</a>'
+        extra_grp = "&group=brand" if (c == "Laptops" and group_mode) else ""
+        pills += f'<a class="pill{" active" if c == category else ""}" href="/store?category={quote(c)}{sort_qs}{extra_grp}">{html.escape(lbl)}</a>'
 
-    cards = ""
-    for p in page_products:
-        if p.stock_qty <= 0:
-            stock_badge = '<span class="badge badge-out">غير متوفر حالياً</span>'
-            add_btn = '<button disabled>غير متوفر</button>'
-        elif p.stock_qty <= 3:
-            stock_badge = '<span class="badge badge-low">كمية محدودة</span>'
-            add_btn = (
-                f'<form method="post" action="/store/cart/add">'
-                f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
-                f'<button type="submit">➕ أضف للسلة</button></form>'
+    brand_pills_html = ""
+    if category or thinkpad_count > 0:
+        cat_qs = f"category={quote(category)}&" if category else ""
+        b_pills = [
+            f'<a class="pill{" active" if not brand and not group_mode else ""}" href="/store?{cat_qs.rstrip("&")}">كل الشركات</a>'
+        ]
+        if thinkpad_count > 0:
+            b_pills.append(
+                f'<a class="pill{" active" if brand == "Lenovo ThinkPad" else ""}" '
+                f'href="/store?{cat_qs}brand={quote("Lenovo ThinkPad")}{sort_qs}">⭐ Lenovo ThinkPad ({thinkpad_count})</a>'
             )
-        else:
-            stock_badge = '<span class="badge badge-ok">متوفر</span>'
-            add_btn = (
-                f'<form method="post" action="/store/cart/add">'
-                f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
-                f'<button type="submit">➕ أضف للسلة</button></form>'
+        for bname, cnt in sorted(brand_counts.items(), key=lambda x: (-x[1], x[0])):
+            b_pills.append(
+                f'<a class="pill{" active" if brand == bname else ""}" '
+                f'href="/store?{cat_qs}brand={quote(bname)}{sort_qs}">{html.escape(bname)} ({cnt})</a>'
             )
-        sku_esc = html.escape(p.sku)
-        wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
-        cards += f"""<div class="card">
-  <div>
-    <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url)}</a>
-    <div class="row" style="justify-content:space-between;margin-bottom:6px">
-      <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
-      {stock_badge}
-    </div>
-    <h3><a href="/store/item/{sku_esc}">{html.escape(p.name)}</a></h3>
-    <div class="muted">{html.escape(p.brand)} • كود: {sku_esc}</div>
-  </div>
-  <div>
-    <div class="price">{_fmt_price_html(p.price_usd)}</div>
-    <div class="card-actions">
-      {add_btn}
-      <a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener">💬 واتساب</a>
-    </div>
-  </div>
-</div>"""
+        b_pills.append(
+            f'<a class="pill{" active" if group_mode else ""}" '
+            f'href="/store?{cat_qs}group=brand{sort_qs}">📂 عرض مجمّع حسب الشركة</a>'
+        )
+        brand_pills_html = f'<div class="pills" style="margin-top:-8px">{"".join(b_pills)}</div>'
 
-    # Build clean pagination preserving active filters
+    if group_mode:
+        grouped: dict[str, list[Product]] = {}
+        for p in page_products:
+            grouped.setdefault(_laptop_group_key(p), []).append(p)
+        order_keys = sorted(
+            grouped.keys(),
+            key=lambda k: (0 if k == "Lenovo ThinkPad" else (1 if k == "Lenovo" else 2), -len(grouped[k]), k),
+        )
+        catalog_html = ""
+        for gname in order_keys:
+            g_items = grouped[gname]
+            g_cards = "".join(_render_product_card(p) for p in g_items)
+            catalog_html += (
+                f'<div class="section-head"><h2>🏷 {html.escape(gname)} ({len(g_items)})</h2></div>'
+                f'<div class="grid">{g_cards}</div>'
+            )
+        if not catalog_html:
+            catalog_html = '<div class="panel">لا توجد منتجات مطابقة لبحثك حالياً.</div>'
+    else:
+        cards = "".join(_render_product_card(p) for p in page_products)
+        catalog_html = f'<div class="grid">{cards or "<div class=panel>لا توجد منتجات مطابقة لبحثك حالياً.</div>"}</div>'
+
     def _page_url(target_page: int) -> str:
         params = [f"page={target_page}"]
         if q.strip():
             params.append(f"q={quote(q.strip())}")
         if category:
             params.append(f"category={quote(category)}")
+        if brand:
+            params.append(f"brand={quote(brand)}")
         if in_stock:
             params.append("in_stock=1")
         if sort:
@@ -584,7 +678,7 @@ async def store_home(
         return "/store?" + "&".join(params)
 
     pager_html = ""
-    if total_pages > 1:
+    if not group_mode and total_pages > 1:
         p_parts = []
         if page > 1:
             p_parts.append(f'<a href="{_page_url(page - 1)}">◀️ السابق</a>')
@@ -645,11 +739,20 @@ async def store_home(
   </form>
 </div>"""
 
+    guide_cta = (
+        '<div class="cta-guide">'
+        '<div><b>🧭 محتار أي جهاز يناسب شغلك أو دراستك؟</b> <span class="muted">هندسة، ذكاء اصطناعي، ألعاب، تصميم، محلات، شبكات أو كاميرات!</span></div>'
+        '<a class="btn" href="/store/guide">افتح مساعد اختيار الجهاز ←</a>'
+        '</div>'
+    )
+    heading_title = f"{html.escape(brand)}" if brand else (html.escape(_CAT_LABELS.get(category, category)) if category else "📦 جميع المنتجات")
+    page_note = "" if group_mode else f'<span class="muted">صفحة {page} من {total_pages}</span>'
     body = f"""
 {_alerts_html(request)}
 <form method="get" action="/store" class="row" style="margin:6px 0 8px">
-  <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، راوتر، كاميرا، أو كود SKU..." style="flex:1;min-width:200px">
+  <input type="search" name="q" value="{html.escape(q)}" placeholder="ابحث عن لابتوب، ThinkPad، راوتر، كاميرا، أو كود SKU..." style="flex:1;min-width:200px">
   {'<input type="hidden" name="category" value="' + html.escape(category) + '">' if category else ''}
+  {'<input type="hidden" name="brand" value="' + html.escape(brand) + '">' if brand else ''}
   <select name="sort" aria-label="الترتيب">
     <option value=""{' selected' if not sort else ''}>الترتيب: الافتراضي</option>
     <option value="price_asc"{' selected' if sort == 'price_asc' else ''}>الأقل سعراً</option>
@@ -660,13 +763,259 @@ async def store_home(
   <button type="submit">تطبيق</button>
 </form>
 <div class="pills">{pills}</div>
+{brand_pills_html}
+{guide_cta if show_showcase or category == 'Laptops' else ''}
 {showcase_html}
-<div class="section-head"><h2>📦 جميع المنتجات ({total_products})</h2><span class="muted">صفحة {page} من {total_pages}</span></div>
-<div class="grid">{cards or '<div class="panel">لا توجد منتجات مطابقة لبحثك حالياً.</div>'}</div>
+<div class="section-head"><h2>{heading_title} ({total_products})</h2>{page_note}</div>
+{catalog_html}
 {pager_html}
 {missing_box}
 """
     return HTMLResponse(_layout("المتجر", body, customer, cc))
+
+
+GUIDE_PROFILES = {
+    "ai_eng": {
+        "icon": "🤖",
+        "title": "هندسة، ذكاء اصطناعي وبرمجة متقدمة",
+        "short": "AI • برمجة • محاكاة • CAD",
+        "summary": "تحتاج معالجاً قوياً متعدد الأنوية وذاكرة RAM كبيرة للتعامل مع Python وDocker والتعلّم الآلي وبرامج الهندسة.",
+        "specs": [
+            "المعالج: Core i7 / Ryzen 7 (أو Workstation Xeon / HX)",
+            "الذاكرة (RAM): 16GB كحد أدنى — ويُفضّل 32GB للتدريب والمشاريع الثقيلة",
+            "التخزين: 512GB–1TB NVMe SSD سريع",
+            "كرت الشاشة: كرت مخصص (RTX / Quadro) للبرامج الهندسية والذكاء الاصطناعي",
+        ],
+        "categories": ("Laptops",),
+        "keywords": ("workstation", "p15", "legion", "tuf", "loq", "rtx", "i7", "ryzen 7", "probook 460", "x1 carbon", "5420"),
+    },
+    "gaming": {
+        "icon": "🎮",
+        "title": "ألعاب وجرافيك عالية (Gaming & 3D)",
+        "short": "ألعاب • 3D • بث مباشر",
+        "summary": "الأولوية الأولى هنا لكرت الشاشة المخصص (RTX) ونظام التبريد القوي والشاشة عالية التحديث.",
+        "specs": [
+            "كرت الشاشة: NVIDIA RTX 3050 / 4050 / 4060 أو أعلى",
+            "المعالج: Core i5/i7 من سلسلة H/HX أو Ryzen 7",
+            "الذاكرة (RAM): 16GB قابلة للترقية",
+            "التبريد والشاشة: مروحتان + شاشة 144Hz لتجربة لعب سلسة",
+        ],
+        "categories": ("Laptops",),
+        "keywords": ("gaming", "legion", "tuf", "loq", "cyborg", "pavilion gaming", "rtx"),
+    },
+    "design": {
+        "icon": "🎨",
+        "title": "تصميم جرافيك ومونتاج فيديو",
+        "short": "Photoshop • Premiere • Blender",
+        "summary": "تحتاج توازناً ممتازاً بين دقة ألوان الشاشة، سرعة الذاكرة والتخزين، وكرت شاشة أو معالج قوي.",
+        "specs": [
+            "الشاشة: FHD / IPS دقيقة الألوان (15.6 أو 14 بوصة مريحة)",
+            "الذاكرة (RAM): 16GB أو أكثر للعمل على طبقات ومشاريع متعددة",
+            "التخزين: 512GB SSD سريع لفتح المشاريع الثقيلة",
+            "المعالج/الكرت: Core i7 / Workstation أو لابتوب Gaming بأداء عالٍ",
+        ],
+        "categories": ("Laptops",),
+        "keywords": ("p15", "workstation", "x1 carbon", "legion", "tuf", "loq", "lat7430", "7430", "cyborg", "2-in-1"),
+    },
+    "study": {
+        "icon": "📚",
+        "title": "دراسة جامعية وأعمال مكتبية",
+        "short": "جامعة • Office • تصفّح",
+        "summary": "أهم ما تحتاجه هو خفة الوزن، بطارية مريحة، لوحة مفاتيح ممتازة، وأداء سلس لبرامج الدراسة والاجتماعات.",
+        "specs": [
+            "المعالج: Core i5 أو i7 اقتصادي (أو Core 7 حديث)",
+            "الذاكرة (RAM): 8GB–16GB تكفي بامتياز للدراسة وتعدد المهام",
+            "التخزين: 256GB–512GB SSD لإقلاع فوري خلال ثوانٍ",
+            "الوزن والمتانة: هيكل عملي سهل الحمل يومياً (مثل ThinkPad / Vivobook / Aspire)",
+        ],
+        "categories": ("Laptops",),
+        "keywords": ("vivobook", "aspire", "ideapad", "student", "t490", "t14", "v15", "450 g8", "probook"),
+    },
+    "pos_light": {
+        "icon": "🏪",
+        "title": "أنظمة محلات، كاشير ومحاسبة ومهام خفيفة",
+        "short": "نقاط بيع • محاسبة • اقتصاد",
+        "summary": "لا تحتاج دفع مبالغ كبيرة! الأجهزة العملية المستعملة النظيفة (مثل ThinkPad وLatitude وEliteBook) تتحمل العمل الطويل بأقل تكلفة.",
+        "specs": [
+            "النوع الأنسب: Lenovo ThinkPad / Dell Latitude / HP EliteBook (فئة الأعمال المتينة)",
+            "المعالج: Core i5 عملي اقتصادي في استهلاك الطاقة",
+            "الذاكرة والتخزين: 8GB RAM + 256GB SSD لتشغيل نظام المحاسبة بسرعة",
+            "الميزة الكبرى: صيانة سهلة، قطع متوفرة، وعمر افتراضي طويل جداً",
+        ],
+        "categories": ("Laptops",),
+        "keywords": ("t480", "t490", "e14", "t14", "7420", "840 g8", "used", "v15", "450 g8"),
+    },
+    "networking": {
+        "icon": "🌐",
+        "title": "شبكات وإنترنت للمنازل والشركات",
+        "short": "راوترات • Wi-Fi 6 • مقوّيات",
+        "summary": "اختر حسب مساحة التغطية وعدد المستخدمين: راوتر 4G للانترنت المتنقل، أو Wi-Fi 6 وAccess Point لتغطية قوية ومستقرة.",
+        "specs": [
+            "للمنزل الصغير: راوتر Wi-Fi اقتصادي أو مودم 4G LTE جاهز",
+            "للمكاتب والمباني: Access Point احترافي (Ubiquiti / TP-Link EAP)",
+            "لربط المسافات: أطباق ربط خارجية (PowerBeam / CPE510)",
+            "لحماية الشبكة: يفضّل إضافة بطارية UPS للراوتر عند انقطاع الكهرباء",
+        ],
+        "categories": ("Networking",),
+        "keywords": ("wifi", "wi-fi", "ax", "mr", "powerbeam", "u6", "cpe", "eap", "kt giga", "router"),
+    },
+    "cameras": {
+        "icon": "📹",
+        "title": "أنظمة كاميرات مراقبة للمحلات والمنازل",
+        "short": "Dahua • Hikvision • IP",
+        "summary": "لأنظمة المراقبة الموثوقة اختر دقة مناسبة (2MP–5MP) ومسجل بعدد القنوات الكافي مع سويتش PoE لكاميرات IP.",
+        "specs": [
+            "للمحل الصغير/المنزل: طقم 4 كاميرات مع مسجل DVR/XVR 4 قنوات",
+            "للمحلات الكبيرة والمستودعات: كاميرات IP 5MP مع مسجل 8 قنوات",
+            "التوصيل: كابل Cat6 جيد + سويتش PoE لكاميرات IP",
+            "للاستمرارية: جهاز UPS أو منظم جهد لحماية المسجل والكاميرات",
+        ],
+        "categories": ("Cameras", "Networking"),
+        "keywords": ("camera", "dahua", "hikvision", "xvr", "dvr", "nvr", "unv", "wireless", "kit", "poe"),
+    },
+}
+
+
+def _score_product_for_profile(p: Product, profile: dict) -> int:
+    score = 0
+    if p.category in profile["categories"]:
+        score += 10
+    haystack = " ".join([
+        p.name or "",
+        p.brand or "",
+        p.subcategory or "",
+        p.description or "",
+        json.dumps(p.specs_json or {}, ensure_ascii=False),
+    ]).lower()
+    for kw in profile["keywords"]:
+        if kw in haystack:
+            score += 4
+    if p.stock_qty > 0:
+        score += 3
+    return score
+
+
+def _extract_quick_specs(p: Product) -> str:
+    specs = p.specs_json if isinstance(p.specs_json, dict) else {}
+    parts: list[str] = []
+    if specs.get("cpu"):
+        parts.append(str(specs["cpu"]))
+    if specs.get("gpu"):
+        parts.append(str(specs["gpu"]))
+    if specs.get("ram_gb"):
+        parts.append(f"RAM {specs['ram_gb']}GB")
+    elif specs.get("ram"):
+        parts.append(str(specs["ram"]))
+    if specs.get("storage_gb"):
+        parts.append(f"{specs['storage_gb']}GB SSD")
+    elif specs.get("storage"):
+        parts.append(str(specs["storage"]))
+    if specs.get("screen_inch"):
+        parts.append(f'{specs["screen_inch"]}"')
+    if specs.get("resolution"):
+        parts.append(str(specs["resolution"]))
+    if specs.get("channels"):
+        parts.append(f"{specs['channels']}CH")
+    return " • ".join(parts[:4])
+
+
+@router.get("/guide", response_class=HTMLResponse)
+async def store_guide(request: Request, use: str = "ai_eng", budget: str = ""):
+    if use not in GUIDE_PROFILES:
+        use = "ai_eng"
+    profile = GUIDE_PROFILES[use]
+
+    with SessionLocal() as db:
+        customer = _get_current_customer(request, db)
+        cc = _cart_count(db, customer)
+        all_active = db.query(Product).filter(Product.is_active.is_(True), Product.stock_qty > 0).all()
+
+    candidates = [p for p in all_active if p.category in profile["categories"] or _score_product_for_profile(p, profile) >= 8]
+    if budget == "eco":
+        candidates = [p for p in candidates if float(p.price_usd) <= 450]
+    elif budget == "mid":
+        candidates = [p for p in candidates if 450 < float(p.price_usd) <= 950]
+    elif budget == "pro":
+        candidates = [p for p in candidates if float(p.price_usd) > 950]
+
+    candidates.sort(key=lambda p: (-_score_product_for_profile(p, profile), float(p.price_usd)))
+    recs = candidates[:8]
+
+    tiles = "".join(
+        f'<a class="guide-tile{" active" if key == use else ""}" href="/store/guide?use={key}{("&budget=" + quote(budget)) if budget else ""}">'
+        f'<span class="ico">{cfg["icon"]}</span>'
+        f'<b>{html.escape(cfg["title"])}</b>'
+        f'<span class="muted">{html.escape(cfg["short"])}</span></a>'
+        for key, cfg in GUIDE_PROFILES.items()
+    )
+
+    budget_pills = "".join(
+        f'<a class="pill{" active" if budget == bval else ""}" href="/store/guide?use={use}{("&budget=" + bval) if bval else ""}">{blbl}</a>'
+        for bval, blbl in [
+            ("", "كل الميزانيات"),
+            ("eco", "اقتصادي (حتى $450)"),
+            ("mid", "متوسط ($450 – $950)"),
+            ("pro", "احترافي (أكثر من $950)"),
+        ]
+    )
+
+    spec_items = "".join(f"<li>{html.escape(s)}</li>" for s in profile["specs"])
+    wa_consult = html.escape(
+        f"https://wa.me/{_WHATSAPP_NUMBER}?text=" + quote(f"مرحباً {settings.store_name}، أريد استشارة لاختيار جهاز مناسب لـ: {profile['title']}")
+    )
+
+    rec_cards = ""
+    for p in recs:
+        sku_esc = html.escape(p.sku)
+        quick = _extract_quick_specs(p)
+        wa_url = html.escape(_whatsapp_order_url(p.name, p.sku, p.price_usd))
+        stock_badge = '<span class="badge badge-low">كمية محدودة</span>' if p.stock_qty <= 3 else '<span class="badge badge-ok">متوفر</span>'
+        rec_cards += f"""<div class="card">
+  <div>
+    <a href="/store/item/{sku_esc}" style="text-decoration:none">{_product_media_html(p.name, p.category, p.image_url)}</a>
+    <div class="row" style="justify-content:space-between;margin-bottom:6px">
+      <span class="badge">{html.escape(p.brand)}</span>
+      {stock_badge}
+    </div>
+    <h3><a href="/store/item/{sku_esc}">{html.escape(p.name)}</a></h3>
+    {f'<div class="muted" style="margin-top:4px">{html.escape(quick)}</div>' if quick else f'<div class="muted">{html.escape((p.description or "")[:75])}</div>'}
+  </div>
+  <div>
+    <div class="price">{_fmt_price_html(p.price_usd)}</div>
+    <div class="card-actions">
+      <form method="post" action="/store/cart/add"><input type="hidden" name="sku" value="{sku_esc}"><button type="submit">➕ أضف للسلة</button></form>
+      <a class="btn btn-green" href="{wa_url}" target="_blank" rel="noopener">💬 واتساب</a>
+    </div>
+  </div>
+</div>"""
+
+    body = f"""
+<h1>🧭 مساعد اختيار الجهاز المناسب</h1>
+<p class="muted" style="margin-top:0">اختر مجال استخدامك، وسنوضّح لك المواصفات المناسبة ونرشّح لك أفضل الأجهزة المتوفرة لدينا فوراً:</p>
+<div class="guide-grid">{tiles}</div>
+
+<div class="panel" style="border-color:var(--brand)">
+  <h2 style="margin-top:0">{profile["icon"]} {html.escape(profile["title"])}</h2>
+  <p style="margin:6px 0">{html.escape(profile["summary"])}</p>
+  <b style="font-size:14px">المواصفات الموصى بها:</b>
+  <ul class="spec-list">{spec_items}</ul>
+  <div class="row" style="margin-top:12px">
+    <a class="btn btn-green" href="{wa_consult}" target="_blank" rel="noopener">💬 استشر فريقنا مجاناً عبر واتساب</a>
+    <a class="btn btn-gray" href="/store?category=Laptops&group=brand">📂 تصفّح اللابتوبات حسب الشركة</a>
+  </div>
+</div>
+
+<div class="pills">{budget_pills}</div>
+<div class="section-head"><h2>✨ أفضل الترشيحات المتوفرة لك ({len(recs)})</h2></div>
+<div class="grid">{rec_cards or '<div class="panel">لا توجد أجهزة ضمن هذا النطاق السعري حالياً — جرّب اختيار «كل الميزانيات» أو استشرنا عبر واتساب.</div>'}</div>
+"""
+    return HTMLResponse(_layout(
+        f"مساعد الاختيار: {profile['title']}",
+        body,
+        customer,
+        cc,
+        description=f"اختر الجهاز الأنسب لـ {profile['title']} مع ترشيحات حقيقية من {settings.store_name}",
+    ))
 
 
 @router.post("/request-missing", include_in_schema=False)
