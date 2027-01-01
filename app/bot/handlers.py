@@ -25,11 +25,12 @@ from telegram.ext import (
     filters,
 )
 from openpyxl import Workbook
+from sqlalchemy import func, or_
 
 from app.ai.agent import agent, clear_conversation_history
 from app.config import settings
 from app.db.database import SessionLocal
-from app.db.models import Customer, Order, Product
+from app.db.models import Customer, MissedDemand, Order, Product
 from app.services import store_tools
 from app.services.inventory_sync import (
     MAX_FILE_BYTES,
@@ -1040,8 +1041,53 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             )
             await _notify_admin(context, _format_customer_summary_for_admin(summary))
 
+        elif data.startswith("adm:"):
+            # Quick admin product controls: adm:st:SKU:DELTA or adm:tg:SKU
+            if not _is_inventory_admin(update):
+                await query.answer("هذا الإجراء متاح للمدير فقط.", show_alert=True)
+                return
+            parts = data.split(":")
+            action = parts[1] if len(parts) >= 3 else ""
+            sku = parts[2].strip().upper() if len(parts) >= 3 else ""
+            prod = db.query(Product).filter(Product.sku == sku).first()
+            if not prod:
+                await query.answer("المنتج غير موجود.", show_alert=True)
+                return
+            if action == "st" and len(parts) == 4:
+                try:
+                    delta = int(parts[3])
+                except ValueError:
+                    await query.answer("قيمة غير صالحة.", show_alert=True)
+                    return
+                old_qty = prod.stock_qty
+                prod.stock_qty = max(0, prod.stock_qty + delta)
+                db.commit()
+                db.refresh(prod)
+                card_text, card_kb = _format_admin_product_card(prod)
+                await query.edit_message_text(
+                    card_text + f"\n\n✅ المخزون: {old_qty} ← {prod.stock_qty}",
+                    parse_mode="Markdown",
+                    reply_markup=card_kb,
+                )
+                return
+            if action == "tg":
+                prod.is_active = not prod.is_active
+                db.commit()
+                db.refresh(prod)
+                state_lbl = "ظاهر (نشط)" if prod.is_active else "مخفي (معطّل)"
+                card_text, card_kb = _format_admin_product_card(prod)
+                await query.edit_message_text(
+                    card_text + f"\n\n✅ الحالة الآن: {state_lbl}",
+                    parse_mode="Markdown",
+                    reply_markup=card_kb,
+                )
+                return
+
         elif data.startswith("ord:"):
             # Admin order status button: ord:ORDER_CODE:STATUS
+            if not _is_order_admin(update):
+                await query.answer("هذا الإجراء متاح للمدير فقط.", show_alert=True)
+                return
             parts = data.split(":")
             if len(parts) == 3:
                 _, order_code, new_status = parts
@@ -1433,6 +1479,212 @@ def _is_inventory_admin(update: Update) -> bool:
     )
 
 
+def _is_order_admin(update: Update) -> bool:
+    if _is_inventory_admin(update):
+        return True
+    chat = update.effective_chat
+    if settings.admin_chat_id and chat is not None and str(chat.id) == str(settings.admin_chat_id):
+        return True
+    return False
+
+
+def _format_admin_product_card(p: Product) -> tuple[str, InlineKeyboardMarkup]:
+    status_badge = "🟢 نشط" if p.is_active else "⚪ معطّل"
+    stock_badge = "🔴 نافد (0)" if p.stock_qty <= 0 else (f"🟠 {p.stock_qty}" if p.stock_qty <= 3 else f"🟢 {p.stock_qty}")
+    text = (
+        f"🔧 **{p.name}**\n"
+        f"• الكود: `{p.sku}` | الماركة: {p.brand}\n"
+        f"• القسم: {p.category} | الحالة: {status_badge}\n"
+        f"• السعر: **{_fmt_price(p.price_usd)}** | المخزون: **{stock_badge}**"
+    )
+    toggle_label = "👁 إخفاء" if p.is_active else "👁 إظهار"
+    kb = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("➖ 1", callback_data=f"adm:st:{p.sku}:-1"),
+            InlineKeyboardButton("➕ 1", callback_data=f"adm:st:{p.sku}:+1"),
+            InlineKeyboardButton("➕ 5", callback_data=f"adm:st:{p.sku}:+5"),
+            InlineKeyboardButton(toggle_label, callback_data=f"adm:tg:{p.sku}"),
+        ]
+    ])
+    return text, kb
+
+
+async def cmd_find(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    query_txt = " ".join(context.args).strip() if context.args else ""
+    if not query_txt:
+        await update.effective_message.reply_text(
+            "🔎 استخدم الأمر مع كلمة بحث، مثال:\n`/find T480` أو `/find TP-Link`",
+            parse_mode="Markdown",
+        )
+        return
+    pattern = f"%{query_txt}%"
+    with SessionLocal() as db:
+        matches = (
+            db.query(Product)
+            .filter(
+                or_(
+                    Product.sku.ilike(pattern),
+                    Product.name.ilike(pattern),
+                    Product.brand.ilike(pattern),
+                    Product.category.ilike(pattern),
+                )
+            )
+            .order_by(Product.is_active.desc(), Product.stock_qty.asc(), Product.sku.asc())
+            .limit(5)
+            .all()
+        )
+    if not matches:
+        await update.effective_message.reply_text(f"لم يتم العثور على منتجات تطابق «{query_txt}».")
+        return
+    for p in matches:
+        card_text, card_kb = _format_admin_product_card(p)
+        await update.effective_message.reply_text(card_text, parse_mode="Markdown", reply_markup=card_kb)
+
+
+async def cmd_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    args = context.args or []
+    if len(args) != 2:
+        await update.effective_message.reply_text(
+            "💰 الاستخدام الصحيح:\n`/price SKU NEW_PRICE`\nمثال: `/price LAP-LEN-T480 265`",
+            parse_mode="Markdown",
+        )
+        return
+    sku = args[0].strip().upper()
+    try:
+        new_price = round(float(args[1].replace("$", "").strip()), 2)
+    except ValueError:
+        await update.effective_message.reply_text("⚠️ السعر غير صالح. أدخل رقماً مثل `265` أو `49.5`.", parse_mode="Markdown")
+        return
+    if new_price <= 0:
+        await update.effective_message.reply_text("⚠️ يجب أن يكون السعر أكبر من صفر.")
+        return
+    with SessionLocal() as db:
+        prod = db.query(Product).filter(Product.sku == sku).first()
+        if not prod:
+            await update.effective_message.reply_text(f"⚠️ لم أجد منتجاً بالكود `{sku}`.", parse_mode="Markdown")
+            return
+        old_price = float(prod.price_usd)
+        prod.price_usd = new_price
+        db.commit()
+        name = prod.name
+    pct = abs(new_price - old_price) / old_price * 100 if old_price > 0 else 0
+    warn = f"\n⚠️ تنبيه: تغير السعر بنسبة **{pct:.0f}%** — تأكد من الرقم!" if pct >= 40 else ""
+    await update.effective_message.reply_text(
+        f"✅ تم تحديث سعر **{name}** (`{sku}`):\n"
+        f"${old_price:g} ← **{_fmt_price(new_price)}**{warn}",
+        parse_mode="Markdown",
+    )
+
+
+async def cmd_stock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    args = context.args or []
+    if len(args) != 2:
+        await update.effective_message.reply_text(
+            "📦 الاستخدام الصحيح:\n`/stock SKU QTY` أو نسبي مثل `/stock SKU +5` أو `/stock SKU -1`\n"
+            "مثال: `/stock LAP-LEN-T480 8`",
+            parse_mode="Markdown",
+        )
+        return
+    sku = args[0].strip().upper()
+    raw_qty = args[1].strip()
+    is_relative = raw_qty.startswith(("+", "-"))
+    try:
+        qty_val = int(raw_qty)
+    except ValueError:
+        await update.effective_message.reply_text("⚠️ الكمية غير صالحة. أدخل رقماً صحيحاً مثل `10` أو `+5` أو `-1`.", parse_mode="Markdown")
+        return
+    if not is_relative and qty_val < 0:
+        await update.effective_message.reply_text("⚠️ لا يمكن تعيين كمية سالبة.")
+        return
+    with SessionLocal() as db:
+        prod = db.query(Product).filter(Product.sku == sku).first()
+        if not prod:
+            await update.effective_message.reply_text(f"⚠️ لم أجد منتجاً بالكود `{sku}`.", parse_mode="Markdown")
+            return
+        old_qty = int(prod.stock_qty)
+        new_qty = max(0, old_qty + qty_val) if is_relative else qty_val
+        prod.stock_qty = new_qty
+        db.commit()
+        name = prod.name
+    await update.effective_message.reply_text(
+        f"✅ تم تحديث مخزون **{name}** (`{sku}`):\n"
+        f"{old_qty} ← **{new_qty}**",
+        parse_mode="Markdown",
+    )
+
+
+async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    with SessionLocal() as db:
+        orders = (
+            db.query(Order)
+            .filter(Order.status.in_(["new", "confirmed", "shipped"]))
+            .order_by(Order.created_at.desc())
+            .limit(10)
+            .all()
+        )
+    if not orders:
+        await update.effective_message.reply_text("✅ لا توجد طلبات مفتوحة حالياً.")
+        return
+    status_map = {"new": "🆕 جديد", "confirmed": "✅ مؤكد", "shipped": "🚚 مشحون"}
+    await update.effective_message.reply_text(f"📋 **الطلبات المفتوحة ({len(orders)}):**", parse_mode="Markdown")
+    for o in orders:
+        kb = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("✅ تأكيد", callback_data=f"ord:{o.order_code}:confirmed"),
+                InlineKeyboardButton("🚚 شحن", callback_data=f"ord:{o.order_code}:shipped"),
+                InlineKeyboardButton("📬 توصيل", callback_data=f"ord:{o.order_code}:delivered"),
+                InlineKeyboardButton("❌ إلغاء", callback_data=f"ord:{o.order_code}:cancelled"),
+            ]
+        ])
+        text = (
+            f"📦 **`{o.order_code}`** — {status_map.get(o.status, o.status)}\n"
+            f"• العميل: {o.customer_name} | 📞 {o.phone}\n"
+            f"• المدينة: {o.city} | الإجمالي: **{_fmt_price(o.total_usd)}**"
+        )
+        await update.effective_message.reply_text(text, parse_mode="Markdown", reply_markup=kb)
+
+
+async def cmd_missed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    with SessionLocal() as db:
+        total_missed = db.query(MissedDemand).count()
+        rows = (
+            db.query(
+                func.lower(func.trim(MissedDemand.requested_query)).label("q"),
+                func.count(MissedDemand.id).label("cnt"),
+                func.max(MissedDemand.reason).label("reason"),
+            )
+            .group_by(func.lower(func.trim(MissedDemand.requested_query)))
+            .order_by(func.count(MissedDemand.id).desc())
+            .limit(10)
+            .all()
+        )
+    if not rows:
+        await update.effective_message.reply_text("✅ لا توجد طلبات ضائعة مسجّلة حالياً.")
+        return
+    reason_map = {"out_of_stock": "نافد", "not_found": "غير موجود"}
+    lines = [f"📉 **أكثر الطلبات الضائعة طلباً** (الإجمالي المسجّل: {total_missed}):\n"]
+    for idx, row in enumerate(rows, start=1):
+        rlabel = reason_map.get(row.reason or "", row.reason or "")
+        lines.append(f"{idx}. **{row.q}** — {row.cnt}× ({rlabel})")
+    lines.append("\n💡 استخدم `/export out` لتنزيل المنتجات النافدة والمنخفضة لإعادة الطلب.")
+    await update.effective_message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
 def _build_inventory_template() -> BytesIO:
     workbook = Workbook()
     products = workbook.active
@@ -1569,10 +1821,33 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if not _is_inventory_admin(update):
         await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
         return
+    mode = (context.args[0].strip().lower() if context.args else "")
+    only_low = mode in ("out", "low", "نافد", "منخفض")
     with SessionLocal() as db:
-        products_list = db.query(Product).order_by(Product.category.asc(), Product.sku.asc()).all()
+        q = db.query(Product)
+        if only_low:
+            q = q.filter(Product.is_active.is_(True), Product.stock_qty <= 3)
+        products_list = q.order_by(Product.stock_qty.asc() if only_low else Product.category.asc(), Product.sku.asc()).all()
         total_customers = db.query(Customer).count()
         total_orders = db.query(Order).count()
+
+    if only_low:
+        if not products_list:
+            await update.effective_message.reply_text("✅ ممتاز! لا توجد منتجات نشطة نافدة أو منخفضة المخزون (≤3).")
+            return
+        export_file = _build_inventory_export(products_list)
+        out_cnt = sum(1 for p in products_list if p.stock_qty <= 0)
+        low_cnt = len(products_list) - out_cnt
+        caption = (
+            "⚠️ قائمة المنتجات النافدة والمنخفضة لإعادة الطلب من المورّد:\n"
+            f"• الإجمالي: {len(products_list)} منتج (نافد: {out_cnt} | منخفض ≤3: {low_cnt})\n\n"
+            "يمكنك تحديث الكميات وإعادة إرسال الملف للمحادثة مباشرة."
+        )
+        await update.effective_message.reply_document(
+            document=InputFile(export_file, filename="products_low_stock.xlsx"),
+            caption=caption,
+        )
+        return
 
     total = len(products_list)
     active = sum(1 for p in products_list if p.is_active)
@@ -1586,7 +1861,8 @@ async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         f"• إجمالي المنتجات: {total} (نشط: {active} | معطّل: {inactive})\n"
         f"• مخزون نافد: {out_of_stock} | منخفض (≤3): {low_stock}\n"
         f"• العملاء: {total_customers} | الطلبات: {total_orders}\n\n"
-        "يمكنك تعديل الملف وإعادة إرساله إلى هذه المحادثة لتحديث الأسعار والكميات مباشرة."
+        "يمكنك تعديل الملف وإعادة إرساله إلى هذه المحادثة لتحديث الأسعار والكميات مباشرة.\n"
+        "💡 لتنزيل النافد والمنخفض فقط: /export out"
     )
     await update.effective_message.reply_document(
         document=InputFile(export_file, filename="products_export.xlsx"),
@@ -1733,6 +2009,11 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("template", cmd_template))
     app.add_handler(CommandHandler("export", cmd_export))
     app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(CommandHandler("find", cmd_find))
+    app.add_handler(CommandHandler("price", cmd_price))
+    app.add_handler(CommandHandler("stock", cmd_stock))
+    app.add_handler(CommandHandler("pending", cmd_pending))
+    app.add_handler(CommandHandler("missed", cmd_missed))
     app.add_handler(CommandHandler("wizard", cmd_wizard))
     app.add_handler(CommandHandler("faq", cmd_faq))
     app.add_handler(CommandHandler("tabs", cmd_tabs))
