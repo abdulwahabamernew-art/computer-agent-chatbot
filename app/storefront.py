@@ -359,6 +359,14 @@ def _layout(
   .badge-low {{ background:var(--low-bg); color:var(--low-ink); }}
   .badge-out {{ background:var(--out-bg); color:var(--out-ink); }}
   .pills {{ display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 20px; }}
+  .cat-grid {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(112px, 1fr)); gap:8px; margin:4px 0 18px; width:100%; }}
+  .cat-btn {{ display:flex; align-items:center; justify-content:center; text-align:center; padding:10px 10px; border-radius:11px; border:1px solid var(--line); background:var(--card); color:var(--ink); text-decoration:none; font-size:13.5px; font-weight:600; transition:border-color .14s, background .14s; box-shadow:var(--shadow); }}
+  .cat-btn:hover {{ border-color:var(--brand); }}
+  .cat-btn.active {{ background:var(--brand); border-color:var(--brand); color:#fff; }}
+  .filter-bar {{ display:flex; flex-wrap:wrap; align-items:center; gap:10px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:0 0 16px; box-shadow:var(--shadow); }}
+  .filter-bar label {{ display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); font-weight:600; flex:1 1 200px; min-width:0; }}
+  .filter-bar select {{ flex:1; min-width:0; width:100%; padding:9px 12px; font-size:13.5px; font-weight:600; }}
+  .filter-bar .btn {{ padding:9px 14px; font-size:13px; white-space:nowrap; }}
   .pill {{ padding:7px 14px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--link); text-decoration:none; font-size:13px; font-weight:500; transition:border-color .12s, color .12s; }}
   .pill:hover {{ border-color:var(--ink); color:var(--ink); }}
   .pill.active {{ background:var(--brand); color:#fff; border-color:var(--brand); font-weight:600; }}
@@ -446,6 +454,11 @@ def _layout(
     .mini-card {{ min-width:184px; max-width:184px; scroll-snap-align:start; flex:0 0 auto; }}
     .pills {{ width:100%; max-width:100%; flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; -webkit-overflow-scrolling:touch; }}
     .pill {{ flex:0 0 auto; white-space:nowrap; }}
+    .cat-grid {{ grid-template-columns:repeat(3, minmax(0, 1fr)); gap:7px; }}
+    .cat-btn {{ padding:9px 6px; font-size:12.5px; }}
+    .filter-bar {{ padding:9px; gap:8px; }}
+    .filter-bar label {{ flex:1 1 100%; }}
+    .filter-bar .btn {{ flex:1 1 auto; }}
     .fab-wrap {{ bottom:72px; left:12px; }}
     .grid {{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; width:100%; }}
     .guide-grid {{ grid-template-columns:minmax(0, 1fr); gap:10px; }}
@@ -566,10 +579,51 @@ async def store_logout():
 _STORE_PAGE_SIZE = 16
 
 
+_LAPTOP_SERIES_ORDER = [
+    ("ThinkPad P15", "ThinkPad P15 (Workstation)"),
+    ("HP ZBook", "HP ZBook (Workstation)"),
+    ("Lenovo Legion", "Lenovo Legion (ألعاب)"),
+    ("ASUS Gaming", "ASUS TUF / ROG (ألعاب)"),
+    ("أجهزة الألعاب", "جميع لابتوبات الألعاب"),
+    ("Lenovo ThinkPad", "كل أجهزة Lenovo ThinkPad"),
+]
+
+
+def _matches_laptop_series(p: Product, series: str) -> bool:
+    if p.category != "Laptops":
+        return False
+    b_low = (p.brand or "").strip().lower()
+    txt = f"{p.name or ''} {p.sku or ''} {p.description or ''}".lower()
+    if series == "ThinkPad P15":
+        return "p15" in txt and ("thinkpad" in txt or b_low == "lenovo")
+    if series == "HP ZBook":
+        return "zbook" in txt
+    if series == "Lenovo Legion":
+        return "legion" in txt
+    if series == "ASUS Gaming":
+        return b_low == "asus" and any(k in txt for k in ("tuf", "rog", "gaming"))
+    if series == "أجهزة الألعاب":
+        return any(k in txt for k in ("gaming", "legion", "tuf", "rog", "loq", "cyborg", "pavilion gaming"))
+    if series == "Lenovo ThinkPad":
+        return b_low == "lenovo" and "thinkpad" in txt
+    return False
+
+
 def _laptop_group_key(p: Product) -> str:
-    """Group Lenovo ThinkPads into their own dedicated series section."""
-    if p.category == "Laptops" and (p.brand or "").strip().lower() == "lenovo" and "thinkpad" in (p.name or "").lower():
-        return "Lenovo ThinkPad"
+    """Group laptops by famous workstation/gaming series first, then brand."""
+    if p.category == "Laptops":
+        if _matches_laptop_series(p, "ThinkPad P15"):
+            return "ThinkPad P15 (Workstation)"
+        if _matches_laptop_series(p, "HP ZBook"):
+            return "HP ZBook (Workstation)"
+        if _matches_laptop_series(p, "Lenovo Legion"):
+            return "Lenovo Legion (ألعاب)"
+        if _matches_laptop_series(p, "ASUS Gaming"):
+            return "ASUS TUF / ROG (ألعاب)"
+        if _matches_laptop_series(p, "أجهزة الألعاب"):
+            return "ألعاب أخرى (LOQ / MSI / HP)"
+        if _matches_laptop_series(p, "Lenovo ThinkPad"):
+            return "Lenovo ThinkPad"
     return (p.brand or "").strip() or "أخرى"
 
 
@@ -623,10 +677,10 @@ _CATEGORY_PRIORITY = {
 }
 
 _FEATURED_LAPTOP_SKUS = [
-    "LAP-ASU-VIVOBOOK15",
-    "LAP-MSI-CYBORG15",
-    "LAP-LEN-T490",
-    "LAP-LEN-T480",
+    "LAP-LEN-P15G2",
+    "LAP-LEGION5I",
+    "LAP-ASU-TUF15",
+    "LAP-LEN-X1C",
 ]
 
 _FEATURED_CAMERA_SKUS = [
@@ -677,18 +731,20 @@ async def store_home(
             cat_products = list(all_active)
 
         brand_counts: dict[str, int] = {}
-        thinkpad_count = 0
+        series_counts: dict[str, int] = {}
         for p in cat_products:
             b = (p.brand or "").strip()
             if b:
                 brand_counts[b] = brand_counts.get(b, 0) + 1
-            if p.category == "Laptops" and b.lower() == "lenovo" and "thinkpad" in (p.name or "").lower():
-                thinkpad_count += 1
+            if category == "Laptops":
+                for skey, _ in _LAPTOP_SERIES_ORDER:
+                    if _matches_laptop_series(p, skey):
+                        series_counts[skey] = series_counts.get(skey, 0) + 1
 
         products = cat_products
         if brand:
-            if brand == "Lenovo ThinkPad":
-                products = [p for p in products if (p.brand or "").strip().lower() == "lenovo" and "thinkpad" in (p.name or "").lower()]
+            if any(brand == skey for skey, _ in _LAPTOP_SERIES_ORDER):
+                products = [p for p in products if _matches_laptop_series(p, brand)]
             else:
                 b_low = brand.strip().lower()
                 products = [p for p in products if (p.brand or "").strip().lower() == b_low]
@@ -799,42 +855,73 @@ async def store_home(
             page_products = products[start_idx : start_idx + _STORE_PAGE_SIZE]
 
     sort_qs = f"&sort={quote(sort)}" if sort else ""
-    pills = f'<a class="pill{" active" if not category else ""}" href="/store{("?sort=" + quote(sort)) if sort else ""}">الكل</a>'
+    cat_grid_html = f'<a class="cat-btn{" active" if not category else ""}" href="/store{("?sort=" + quote(sort)) if sort else ""}">الكل</a>'
     for c in all_cats:
         lbl = _CAT_LABELS.get(c, c)
         extra_grp = "&group=brand" if (c == "Laptops" and group_mode) else ""
-        pills += f'<a class="pill{" active" if c == category else ""}" href="/store?category={quote(c)}{sort_qs}{extra_grp}">{html.escape(lbl)}</a>'
+        cat_grid_html += f'<a class="cat-btn{" active" if c == category else ""}" href="/store?category={quote(c)}{sort_qs}{extra_grp}">{html.escape(lbl)}</a>'
 
-    # Show Brand/Series pills ONLY when a category is selected (keeps homepage clean!)
-    brand_pills_html = ""
+    # Clean dropdown filter bar when a category is selected (no crowded pill cloud!)
+    filter_bar_html = ""
     if category:
-        cat_qs = f"category={quote(category)}&"
-        b_pills = [
-            f'<a class="pill{" active" if not brand and not group_mode else ""}" href="/store?category={quote(category)}">كل الشركات</a>'
+        brand_opts = [f'<option value=""{" selected" if not brand else ""}>الكل ({len(cat_products)})</option>']
+        if category == "Laptops":
+            series_opts = []
+            for skey, slbl in _LAPTOP_SERIES_ORDER:
+                cnt = series_counts.get(skey, 0)
+                if cnt > 0:
+                    series_opts.append(
+                        f'<option value="{html.escape(skey)}"{" selected" if brand == skey else ""}>{html.escape(slbl)} ({cnt})</option>'
+                    )
+            if series_opts:
+                brand_opts.append(f'<optgroup label="السلاسل المشهورة والألعاب">{"".join(series_opts)}</optgroup>')
+        corp_opts = [
+            f'<option value="{html.escape(bname)}"{" selected" if brand == bname else ""}>{html.escape(bname)} ({cnt})</option>'
+            for bname, cnt in sorted(brand_counts.items(), key=lambda x: (-x[1], x[0]))
         ]
-        if thinkpad_count > 0:
-            b_pills.append(
-                f'<a class="pill{" active" if brand == "Lenovo ThinkPad" else ""}" '
-                f'href="/store?{cat_qs}brand={quote("Lenovo ThinkPad")}{sort_qs}">Lenovo ThinkPad ({thinkpad_count})</a>'
-            )
-        for bname, cnt in sorted(brand_counts.items(), key=lambda x: (-x[1], x[0])):
-            b_pills.append(
-                f'<a class="pill{" active" if brand == bname else ""}" '
-                f'href="/store?{cat_qs}brand={quote(bname)}{sort_qs}">{html.escape(bname)} ({cnt})</a>'
-            )
-        b_pills.append(
-            f'<a class="pill{" active" if group_mode else ""}" '
-            f'href="/store?{cat_qs}group=brand{sort_qs}">عرض مجمّع</a>'
+        if corp_opts:
+            brand_opts.append(f'<optgroup label="حسب الشركة">{"".join(corp_opts)}</optgroup>')
+
+        toggle_grp_href = (
+            f"/store?category={quote(category)}"
+            + (f"&brand={quote(brand)}" if brand else "")
+            + sort_qs
+            + ("" if group_mode else "&group=brand")
         )
-        brand_pills_html = f'<div class="pills" style="margin-top:-10px">{"".join(b_pills)}</div>'
+        toggle_grp_lbl = "عرض شبكي عادي" if group_mode else "عرض مجمّع حسب النوع"
+        filter_bar_html = (
+            '<form method="get" action="/store" class="filter-bar">'
+            f'<input type="hidden" name="category" value="{html.escape(category)}">'
+            + (f'<input type="hidden" name="q" value="{html.escape(q)}">' if q.strip() else '')
+            + (f'<input type="hidden" name="in_stock" value="1">' if in_stock else '')
+            + (f'<input type="hidden" name="group" value="brand">' if group_mode else '')
+            + f'<label>النوع / الشركة:<select name="brand" onchange="this.form.submit()" aria-label="النوع أو الشركة">{"".join(brand_opts)}</select></label>'
+            + '<label>الترتيب:<select name="sort" onchange="this.form.submit()" aria-label="الترتيب">'
+            + f'<option value=""{" selected" if not sort else ""}>الافتراضي</option>'
+            + f'<option value="price_asc"{" selected" if sort == "price_asc" else ""}>الأقل سعراً</option>'
+            + f'<option value="price_desc"{" selected" if sort == "price_desc" else ""}>الأعلى سعراً</option>'
+            + f'<option value="newest"{" selected" if sort == "newest" else ""}>الأحدث</option>'
+            + '</select></label>'
+            + f'<a class="btn{" " if group_mode else " btn-outline"}" href="{toggle_grp_href}">{toggle_grp_lbl}</a>'
+            + '</form>'
+        )
 
     if group_mode:
         grouped: dict[str, list[Product]] = {}
         for p in page_products:
             grouped.setdefault(_laptop_group_key(p), []).append(p)
+        grp_prio = {
+            "ThinkPad P15 (Workstation)": 0,
+            "HP ZBook (Workstation)": 1,
+            "Lenovo Legion (ألعاب)": 2,
+            "ASUS TUF / ROG (ألعاب)": 3,
+            "ألعاب أخرى (LOQ / MSI / HP)": 4,
+            "Lenovo ThinkPad": 5,
+            "Lenovo": 6,
+        }
         order_keys = sorted(
             grouped.keys(),
-            key=lambda k: (0 if k == "Lenovo ThinkPad" else (1 if k == "Lenovo" else 2), -len(grouped[k]), k),
+            key=lambda k: (grp_prio.get(k, 10), -len(grouped[k]), k),
         )
         catalog_html = ""
         for gname in order_keys:
@@ -929,10 +1016,8 @@ async def store_home(
 </div>"""
 
     heading_title = f"{html.escape(brand)}" if brand else (html.escape(_CAT_LABELS.get(category, category)) if category else "جميع المنتجات")
-    sort_bar = (
+    sort_bar = "" if category else (
         f'<form method="get" action="/store" class="row">'
-        + (f'<input type="hidden" name="category" value="{html.escape(category)}">' if category else '')
-        + (f'<input type="hidden" name="brand" value="{html.escape(brand)}">' if brand else '')
         + (f'<input type="hidden" name="q" value="{html.escape(q)}">' if q.strip() else '')
         + (f'<input type="hidden" name="in_stock" value="1">' if in_stock else '')
         + '<select name="sort" onchange="this.form.submit()" aria-label="الترتيب">'
@@ -948,8 +1033,8 @@ async def store_home(
 <div style="margin:2px 0 14px">
   <a class="btn" href="/store/guide" style="padding:10px 18px;font-size:14px">🧭 مساعد اختيار الجهاز الذكي</a>
 </div>
-<div class="pills" style="margin-top:0">{pills}</div>
-{brand_pills_html}
+<div class="cat-grid">{cat_grid_html}</div>
+{filter_bar_html}
 {showcase_html}
 <div class="section-head">
   <h2>{heading_title} <span class="muted" style="font-weight:500">({total_products})</span></h2>
@@ -975,7 +1060,7 @@ GUIDE_PROFILES = {
             "كرت الشاشة: كرت مخصص (RTX / Quadro) للبرامج الهندسية والذكاء الاصطناعي",
         ],
         "categories": ("Laptops",),
-        "keywords": ("workstation", "p15", "legion", "tuf", "loq", "rtx", "i7", "ryzen 7", "probook 460", "x1 carbon", "5420"),
+        "keywords": ("workstation", "p15", "zbook", "legion", "tuf", "rog", "loq", "rtx", "i7", "ryzen 7", "probook 460", "x1 carbon", "5420"),
     },
     "gaming": {
         "icon": "🎮",
@@ -1003,7 +1088,7 @@ GUIDE_PROFILES = {
             "المعالج/الكرت: Core i7 / Workstation أو لابتوب Gaming بأداء عالٍ",
         ],
         "categories": ("Laptops",),
-        "keywords": ("p15", "workstation", "x1 carbon", "legion", "tuf", "loq", "lat7430", "7430", "cyborg", "2-in-1"),
+        "keywords": ("p15", "zbook", "workstation", "x1 carbon", "legion", "tuf", "rog", "loq", "lat7430", "7430", "cyborg", "2-in-1"),
     },
     "study": {
         "icon": "📚",
