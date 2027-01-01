@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 from uuid import uuid4
@@ -763,11 +764,13 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 )
                 return
             try:
-                await context.bot.send_chat_action(chat_id=query.message.chat.id, action=ChatAction.TYPING)
-            except Exception:
-                pass  # Typing indicator is cosmetic; never fatal
-            try:
-                reply = agent.handle_message(db, customer, user_text=prompt)
+                reply = await _run_agent_with_typing(
+                    context.bot,
+                    query.message.chat.id,
+                    db,
+                    customer,
+                    user_text=prompt,
+                )
             except Exception as exc:
                 logger.exception("Suggestion agent error for user %s: %s", user.id, exc)
                 await query.message.reply_text(
@@ -1045,6 +1048,47 @@ async def _handle_tab_tap(update: Update, context: ContextTypes.DEFAULT_TYPE, cu
     return False
 
 
+async def _run_agent_with_typing(
+    bot,
+    chat_id: int,
+    db,
+    customer: Customer,
+    *,
+    user_text: str = "",
+    audio_bytes: bytes | None = None,
+    audio_mime_type: str = "audio/ogg",
+):
+    """Keep Telegram's 'typing...' indicator alive and run the sync agent off the event loop."""
+
+    async def _send_typing_once() -> None:
+        try:
+            await bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
+        except Exception:
+            pass  # Typing indicator is cosmetic; never let it abort the agent run
+
+    async def _typing_loop() -> None:
+        while True:
+            await _send_typing_once()
+            await asyncio.sleep(4.0)
+
+    typing_task = asyncio.create_task(_typing_loop())
+    try:
+        return await asyncio.to_thread(
+            agent.handle_message,
+            db,
+            customer,
+            user_text=user_text,
+            audio_bytes=audio_bytes,
+            audio_mime_type=audio_mime_type,
+        )
+    finally:
+        typing_task.cancel()
+        try:
+            await typing_task
+        except asyncio.CancelledError:
+            pass
+
+
 async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.message.text:
         return
@@ -1068,12 +1112,13 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
 
         try:
-            await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
-        except Exception:
-            pass  # Typing indicator is cosmetic; never let it abort the agent run
-
-        try:
-            reply = agent.handle_message(db, customer, user_text=text)
+            reply = await _run_agent_with_typing(
+                context.bot,
+                update.effective_chat.id,
+                db,
+                customer,
+                user_text=text,
+            )
         except Exception as exc:
             logger.exception("Agent error for user %s: %s", user.id, exc)
             await update.message.reply_text(
@@ -1106,15 +1151,12 @@ async def handle_voice_message(update: Update, context: ContextTypes.DEFAULT_TYP
             return
 
         try:
-            await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
-        except Exception:
-            pass  # Typing indicator is cosmetic; never let it abort the agent run
-
-        try:
             tg_file = await context.bot.get_file(voice.file_id)
             audio_bytes = bytes(await tg_file.download_as_bytearray())
             mime_type = voice.mime_type or "audio/ogg"
-            reply = agent.handle_message(
+            reply = await _run_agent_with_typing(
+                context.bot,
+                update.effective_chat.id,
                 db,
                 customer,
                 audio_bytes=audio_bytes,
