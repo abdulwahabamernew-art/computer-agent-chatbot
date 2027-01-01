@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import time
 from uuid import uuid4
@@ -27,7 +28,7 @@ from openpyxl import Workbook
 from app.ai.agent import agent, clear_conversation_history
 from app.config import settings
 from app.db.database import SessionLocal
-from app.db.models import Customer, Order
+from app.db.models import Customer, Order, Product
 from app.services import store_tools
 from app.services.inventory_sync import (
     MAX_FILE_BYTES,
@@ -1205,6 +1206,63 @@ def _build_inventory_template() -> BytesIO:
     return output
 
 
+def _build_inventory_export(products_list: list[Product]) -> BytesIO:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "products"
+    sheet.append(list(TEMPLATE_COLUMNS))
+    for p in products_list:
+        specs_str = json.dumps(p.specs_json, ensure_ascii=False) if p.specs_json else ""
+        sheet.append([
+            p.sku,
+            p.name,
+            p.brand,
+            p.category,
+            float(p.price_usd),
+            int(p.stock_qty),
+            p.subcategory or "",
+            int(p.warranty_months),
+            p.description or "",
+            specs_str,
+            "true" if p.is_active else "false",
+        ])
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return output
+
+
+async def cmd_export(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_inventory_admin(update):
+        await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
+        return
+    with SessionLocal() as db:
+        products_list = db.query(Product).order_by(Product.category.asc(), Product.sku.asc()).all()
+        total_customers = db.query(Customer).count()
+        total_orders = db.query(Order).count()
+
+    total = len(products_list)
+    active = sum(1 for p in products_list if p.is_active)
+    inactive = total - active
+    out_of_stock = sum(1 for p in products_list if p.is_active and p.stock_qty <= 0)
+    low_stock = sum(1 for p in products_list if p.is_active and 0 < p.stock_qty <= 3)
+
+    export_file = _build_inventory_export(products_list)
+    caption = (
+        "📦 نسخة كاملة من قاعدة بيانات المنتجات الحالية:\n"
+        f"• إجمالي المنتجات: {total} (نشط: {active} | معطّل: {inactive})\n"
+        f"• مخزون نافد: {out_of_stock} | منخفض (≤3): {low_stock}\n"
+        f"• العملاء: {total_customers} | الطلبات: {total_orders}\n\n"
+        "يمكنك تعديل الملف وإعادة إرساله إلى هذه المحادثة لتحديث الأسعار والكميات مباشرة."
+    )
+    await update.effective_message.reply_document(
+        document=InputFile(export_file, filename="products_export.xlsx"),
+        caption=caption,
+    )
+
+
 async def cmd_template(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_inventory_admin(update):
         await update.effective_message.reply_text("هذا الأمر متاح لحساب المدير فقط في محادثة خاصة.")
@@ -1342,6 +1400,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("clear", cmd_clear))
     app.add_handler(CommandHandler("resume", cmd_resume))
     app.add_handler(CommandHandler("template", cmd_template))
+    app.add_handler(CommandHandler("export", cmd_export))
     app.add_handler(CommandHandler("tabs", cmd_tabs))
     app.add_handler(CallbackQueryHandler(handle_inventory_import_callback, pattern=r"^inventory_import:[a-f0-9]{32}:(confirm|cancel)$"))
     app.add_handler(CallbackQueryHandler(handle_callback))
