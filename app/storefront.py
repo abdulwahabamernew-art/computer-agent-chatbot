@@ -604,12 +604,39 @@ def _render_product_card(p: Product) -> str:
 </div>"""
 
 
+_CATEGORY_PRIORITY = {
+    "Laptops": 0,     # أجهزة الكمبيوتر / اللابتوبات
+    "Components": 1,  # قطع التجميع
+    "Monitors": 2,    # الشاشات
+    "Cameras": 3,     # كاميرات المراقبة
+    "Networking": 4,  # أجهزة الشبكات
+    "Cable": 5,       # كابلات وسويتشات
+    "Accessories": 6, # الإكسسوارات
+}
+
+_FEATURED_LAPTOP_SKUS = [
+    "LAP-ASU-VIVOBOOK15",
+    "LAP-MSI-CYBORG15",
+    "LAP-LEN-T490",
+    "LAP-LEN-T480",
+]
+
 _FEATURED_CAMERA_SKUS = [
     "CAM-DAHUA-KIT4",
     "CAM-HIK-IPKIT",
     "CAM-WIRELESS-KIT",
     "CAM-DAH-XVR8CH",
 ]
+
+
+def _product_priority_key(p: Product) -> tuple:
+    eff_cat = "Cameras" if _is_camera_fields(p.category, p.subcategory or "", p.sku) else (p.category or "")
+    return (
+        0 if p.stock_qty > 0 else 1,
+        _CATEGORY_PRIORITY.get(eff_cat, 99),
+        -int(p.stock_qty > 3),
+        (p.name or "").lower(),
+    )
 
 
 @router.get("", response_class=HTMLResponse)
@@ -632,7 +659,7 @@ async def store_home(
         has_cameras = any(_is_camera_fields(p.category, p.subcategory or "", p.sku) for p in all_active)
         if has_cameras:
             all_cats_set.add("Cameras")
-        all_cats = sorted(all_cats_set)
+        all_cats = sorted(all_cats_set, key=lambda c: (_CATEGORY_PRIORITY.get(c, 99), c))
 
         if category == "Cameras":
             cat_products = [p for p in all_active if _is_camera_fields(p.category, p.subcategory or "", p.sku)]
@@ -675,22 +702,37 @@ async def store_home(
         elif sort == "newest":
             products.sort(key=lambda p: -p.id)
         else:
-            products.sort(key=lambda p: (-p.stock_qty, p.category, p.name))
+            products.sort(key=_product_priority_key)
 
         total_products = len(products)
         group_mode = group == "brand"
         total_pages = 1 if group_mode else max(1, (total_products + _STORE_PAGE_SIZE - 1) // _STORE_PAGE_SIZE)
         page = max(1, min(page, total_pages))
         show_showcase = not q.strip() and not category and not brand and not group_mode and not in_stock and not sort and page == 1
+        laptop_offers: list[Product] = []
         camera_offers: list[Product] = []
         if show_showcase:
             by_sku = {p.sku: p for p in products}
-            best_sellers = [
-                store_tools.serialize_product(by_sku[sku])
-                for sku in store_tools.BEST_SELLER_SKUS[:4]
-                if sku in by_sku
-            ]
-            # Featured surveillance camera kits & offers
+            # 1) Featured computers & laptops first
+            picked_lap_skus: set[str] = set()
+            for l_sku in _FEATURED_LAPTOP_SKUS:
+                lp = by_sku.get(l_sku)
+                if lp and lp.stock_qty > 0:
+                    laptop_offers.append(lp)
+                    picked_lap_skus.add(l_sku)
+            if len(laptop_offers) < 4:
+                extra_laps = sorted(
+                    (
+                        p for p in products
+                        if p.category == "Laptops"
+                        and p.sku not in picked_lap_skus
+                        and p.stock_qty > 0
+                    ),
+                    key=lambda x: (-x.stock_qty, -float(x.price_usd), x.name),
+                )
+                laptop_offers.extend(extra_laps[: 4 - len(laptop_offers)])
+
+            # 2) Featured surveillance camera kits & offers
             picked_skus: set[str] = set()
             for c_sku in _FEATURED_CAMERA_SKUS:
                 cp = by_sku.get(c_sku)
@@ -708,6 +750,12 @@ async def store_home(
                     key=lambda x: (-float(x.price_usd), x.name),
                 )
                 camera_offers.extend(extra_cams[: 4 - len(camera_offers)])
+
+            best_sellers = [
+                store_tools.serialize_product(by_sku[sku])
+                for sku in store_tools.BEST_SELLER_SKUS[:4]
+                if sku in by_sku
+            ]
             low_offers = [
                 store_tools.serialize_product(p)
                 for p in sorted(
@@ -823,6 +871,14 @@ async def store_home(
         pager_html = f'<div class="pager">{"".join(p_parts)}</div>'
     showcase_html = ""
     if show_showcase:
+        if laptop_offers:
+            lap_cards = "".join(_render_product_card(p) for p in laptop_offers)
+            showcase_html += (
+                '<div class="section-head"><h2>💻 أبرز أجهزة الكمبيوتر واللابتوبات</h2>'
+                '<a class="nav-link" href="/store?category=Laptops" style="font-size:13px">عرض جميع اللابتوبات</a></div>'
+                f'<div class="grid" style="margin-bottom:26px">{lap_cards}</div>'
+            )
+
         if camera_offers:
             cam_cards = "".join(_render_product_card(p) for p in camera_offers)
             showcase_html += (
