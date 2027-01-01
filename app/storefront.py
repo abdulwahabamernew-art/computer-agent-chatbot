@@ -582,10 +582,11 @@ _STORE_PAGE_SIZE = 16
 _LAPTOP_SERIES_ORDER = [
     ("ThinkPad P15", "ThinkPad P15 (Workstation)"),
     ("HP ZBook", "HP ZBook (Workstation)"),
+    ("Dell Precision", "Dell Precision (Workstation)"),
     ("Lenovo Legion", "Lenovo Legion (ألعاب)"),
     ("ASUS Gaming", "ASUS TUF / ROG (ألعاب)"),
-    ("أجهزة الألعاب", "جميع لابتوبات الألعاب"),
-    ("Lenovo ThinkPad", "كل أجهزة Lenovo ThinkPad"),
+    ("أجهزة الألعاب", "لابتوبات الألعاب"),
+    ("Lenovo ThinkPad", "Lenovo ThinkPad"),
 ]
 
 
@@ -598,30 +599,34 @@ def _matches_laptop_series(p: Product, series: str) -> bool:
         return "p15" in txt and ("thinkpad" in txt or b_low == "lenovo")
     if series == "HP ZBook":
         return "zbook" in txt
+    if series == "Dell Precision":
+        return "precision" in txt
     if series == "Lenovo Legion":
         return "legion" in txt
     if series == "ASUS Gaming":
         return b_low == "asus" and any(k in txt for k in ("tuf", "rog", "gaming"))
     if series == "أجهزة الألعاب":
-        return any(k in txt for k in ("gaming", "legion", "tuf", "rog", "loq", "cyborg", "pavilion gaming"))
+        return any(k in txt for k in ("gaming", "legion", "tuf", "rog", "loq", "cyborg", "pavilion gaming", "omen", "nitro", "dell g15"))
     if series == "Lenovo ThinkPad":
         return b_low == "lenovo" and "thinkpad" in txt
     return False
 
 
 def _laptop_group_key(p: Product) -> str:
-    """Group laptops by famous workstation/gaming series first, then brand."""
+    """Group laptops by workstation/gaming series first, then brand."""
     if p.category == "Laptops":
         if _matches_laptop_series(p, "ThinkPad P15"):
             return "ThinkPad P15 (Workstation)"
         if _matches_laptop_series(p, "HP ZBook"):
             return "HP ZBook (Workstation)"
+        if _matches_laptop_series(p, "Dell Precision"):
+            return "Dell Precision (Workstation)"
         if _matches_laptop_series(p, "Lenovo Legion"):
             return "Lenovo Legion (ألعاب)"
         if _matches_laptop_series(p, "ASUS Gaming"):
             return "ASUS TUF / ROG (ألعاب)"
         if _matches_laptop_series(p, "أجهزة الألعاب"):
-            return "ألعاب أخرى (LOQ / MSI / HP)"
+            return "ألعاب أخرى (LOQ / Omen / Dell G / Nitro / MSI)"
         if _matches_laptop_series(p, "Lenovo ThinkPad"):
             return "Lenovo ThinkPad"
     return (p.brand or "").strip() or "أخرى"
@@ -691,11 +696,35 @@ _FEATURED_CAMERA_SKUS = [
 ]
 
 
+_PRIORITY_SKU_ORDER = {
+    "LAP-LEN-P15G2": 0,
+    "LAP-LEN-P15G1": 1,
+    "LAP-HP-ZBOOK-F15G8": 2,
+    "LAP-HP-ZBOOK-P15G7": 3,
+    "LAP-DEL-PREC5560": 4,
+    "LAP-DEL-PREC7560": 5,
+    "LAP-LEGION5I": 6,
+    "LAP-LEN-LEG5PRO": 7,
+    "LAP-ASU-ROG-G15": 8,
+    "LAP-ASU-TUF15": 9,
+    "LAP-ASU-TUF17": 10,
+    "LAP-APP-MBP14-M1P": 11,
+    "LAP-APP-MBA-M1": 12,
+    "LAP-DEL-XPS15": 13,
+    "LAP-HP-OMEN16": 14,
+    "LAP-LEN-X1C": 15,
+    "LAP-LEN-LOQ15": 16,
+    "LAP-DEL-G15": 17,
+    "LAP-ACR-NITRO5": 18,
+}
+
+
 def _product_priority_key(p: Product) -> tuple:
     eff_cat = "Cameras" if _is_camera_fields(p.category, p.subcategory or "", p.sku) else (p.category or "")
     return (
         0 if p.stock_qty > 0 else 1,
         _CATEGORY_PRIORITY.get(eff_cat, 99),
+        _PRIORITY_SKU_ORDER.get(p.sku, 100),
         -int(p.stock_qty > 3),
         (p.name or "").lower(),
     )
@@ -874,7 +903,7 @@ async def store_home(
                         f'<option value="{html.escape(skey)}"{" selected" if brand == skey else ""}>{html.escape(slbl)} ({cnt})</option>'
                     )
             if series_opts:
-                brand_opts.append(f'<optgroup label="السلاسل المشهورة والألعاب">{"".join(series_opts)}</optgroup>')
+                brand_opts.append(f'<optgroup label="الفئات والسلاسل">{"".join(series_opts)}</optgroup>')
         corp_opts = [
             f'<option value="{html.escape(bname)}"{" selected" if brand == bname else ""}>{html.escape(bname)} ({cnt})</option>'
             for bname, cnt in sorted(brand_counts.items(), key=lambda x: (-x[1], x[0]))
@@ -913,11 +942,12 @@ async def store_home(
         grp_prio = {
             "ThinkPad P15 (Workstation)": 0,
             "HP ZBook (Workstation)": 1,
-            "Lenovo Legion (ألعاب)": 2,
-            "ASUS TUF / ROG (ألعاب)": 3,
-            "ألعاب أخرى (LOQ / MSI / HP)": 4,
-            "Lenovo ThinkPad": 5,
-            "Lenovo": 6,
+            "Dell Precision (Workstation)": 2,
+            "Lenovo Legion (ألعاب)": 3,
+            "ASUS TUF / ROG (ألعاب)": 4,
+            "ألعاب أخرى (LOQ / Omen / Dell G / Nitro / MSI)": 5,
+            "Lenovo ThinkPad": 6,
+            "Lenovo": 7,
         }
         order_keys = sorted(
             grouped.keys(),
@@ -969,7 +999,7 @@ async def store_home(
         if laptop_offers:
             lap_cards = "".join(_render_product_card(p) for p in laptop_offers)
             showcase_html += (
-                '<div class="section-head"><h2>💻 أبرز أجهزة الكمبيوتر واللابتوبات</h2>'
+                '<div class="section-head"><h2>💻 أجهزة الكمبيوتر واللابتوبات</h2>'
                 '<a class="nav-link" href="/store?category=Laptops" style="font-size:13px">عرض جميع اللابتوبات</a></div>'
                 f'<div class="grid" style="margin-bottom:26px">{lap_cards}</div>'
             )
@@ -1060,7 +1090,7 @@ GUIDE_PROFILES = {
             "كرت الشاشة: كرت مخصص (RTX / Quadro) للبرامج الهندسية والذكاء الاصطناعي",
         ],
         "categories": ("Laptops",),
-        "keywords": ("workstation", "p15", "zbook", "legion", "tuf", "rog", "loq", "rtx", "i7", "ryzen 7", "probook 460", "x1 carbon", "5420"),
+        "keywords": ("workstation", "p15", "zbook", "precision", "legion", "tuf", "rog", "loq", "omen", "rtx", "m1 pro", "i7", "ryzen 7", "probook 460", "x1 carbon", "5420"),
     },
     "gaming": {
         "icon": "🎮",
@@ -1074,7 +1104,7 @@ GUIDE_PROFILES = {
             "التبريد والشاشة: مروحتان + شاشة 144Hz لتجربة لعب سلسة",
         ],
         "categories": ("Laptops",),
-        "keywords": ("gaming", "legion", "tuf", "loq", "cyborg", "pavilion gaming", "rtx"),
+        "keywords": ("gaming", "legion", "tuf", "rog", "loq", "omen", "nitro", "dell g15", "cyborg", "pavilion gaming", "rtx"),
     },
     "design": {
         "icon": "🎨",
@@ -1088,7 +1118,7 @@ GUIDE_PROFILES = {
             "المعالج/الكرت: Core i7 / Workstation أو لابتوب Gaming بأداء عالٍ",
         ],
         "categories": ("Laptops",),
-        "keywords": ("p15", "zbook", "workstation", "x1 carbon", "legion", "tuf", "rog", "loq", "lat7430", "7430", "cyborg", "2-in-1"),
+        "keywords": ("p15", "zbook", "precision", "workstation", "xps", "macbook", "m1", "x1 carbon", "legion", "tuf", "rog", "loq", "lat7430", "7430", "cyborg", "2-in-1"),
     },
     "study": {
         "icon": "📚",
