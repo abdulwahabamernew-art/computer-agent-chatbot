@@ -196,7 +196,10 @@ def _layout(title: str, body: str, customer: Customer | None, cart_count: int = 
 </div></header>
 <div class="wrap">
 {body}
-<footer>{html.escape(settings.store_name)} — تطوير النظام: <strong style="color:#172033">م عبدالوهاب عامر</strong></footer>
+<footer>
+  <div style="margin-bottom:6px">📞 خدمة العملاء: <a class="nav-link" href="tel:777729304" dir="ltr">777729304</a> &nbsp;|&nbsp; <a class="nav-link" href="tel:771499499" dir="ltr">771499499</a></div>
+  {html.escape(settings.store_name)} — تطوير النظام: <strong style="color:#172033">م عبدالوهاب عامر</strong>
+</footer>
 </div>
 </body></html>"""
 
@@ -415,7 +418,15 @@ async def store_policies(request: Request):
         f'<div class="panel"><h2 style="margin-top:0">{html.escape(p.title)}</h2><p>{html.escape(p.content)}</p></div>'
         for p in policies
     )
-    body = f"<h1>❓ السياسات والأسئلة الشائعة</h1>{cards or '<div class=\"panel\">لا توجد سياسات مسجّلة.</div>'}"
+    body = (
+        f"<h1>❓ السياسات والأسئلة الشائعة</h1>"
+        f'<div class="panel" style="background:#eef4ff;border-color:#c7d7fe">'
+        f'📞 <b>تواصل مع خدمة عملاء {html.escape(settings.store_name)}:</b> '
+        f'<a class="nav-link" href="tel:777729304" dir="ltr">777729304</a> &nbsp;|&nbsp; '
+        f'<a class="nav-link" href="tel:771499499" dir="ltr">771499499</a>'
+        f"</div>"
+        f"{cards or '<div class=\"panel\">لا توجد سياسات مسجّلة.</div>'}"
+    )
     return HTMLResponse(_layout("السياسات", body, customer, cc))
 
 
