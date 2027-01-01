@@ -213,82 +213,134 @@ def _layout(
 <meta name="twitter:card" content="{'summary_large_image' if safe_og_img else 'summary'}">
 <meta name="twitter:title" content="{html.escape(og_title)}">
 <meta name="twitter:description" content="{html.escape(og_desc)}">
+<script>
+  (function(){{
+    try {{
+      var t = localStorage.getItem('store_theme') || 'crimson';
+      document.documentElement.setAttribute('data-theme', t);
+    }} catch(e) {{
+      document.documentElement.setAttribute('data-theme', 'crimson');
+    }}
+  }})();
+</script>
 <style>
-  :root {{ --brand:#2557ff; --brand-dark:#1a41c7; --bg:#f5f7fc; --card:#ffffff; --ink:#172033; --muted:#667085; --line:#e4e9f2; }}
+  :root, [data-theme="crimson"] {{
+    --brand:#e11d48; --brand-dark:#be123c; --price:#ff5a76;
+    --bg:#0c0d10; --card:#15181e; --surface:#1d2129; --header:#111318;
+    --ink:#f4f6fa; --muted:#9aa4b2; --line:#292e39; --input-bg:#1b1f27;
+    --badge-bg:#2a151b; --badge-ink:#ff7b93;
+    --ok-bg:#0f2a1d; --ok-ink:#4ade80;
+    --low-bg:#2f2209; --low-ink:#fbbf24;
+    --out-bg:#2f1215; --out-ink:#f87171;
+    --th-bg:#1d2129; --media-bg:#1b1f27;
+    --pill-bg:#15181e; --trust-bg:#111318; --nav-ink:#cbd5e1;
+    --shadow:0 4px 14px rgba(0,0,0,.35);
+  }}
+  [data-theme="light"] {{
+    --brand:#dc2626; --brand-dark:#b91c1c; --price:#b91c1c;
+    --bg:#f5f6f8; --card:#ffffff; --surface:#f3f4f6; --header:#ffffff;
+    --ink:#172033; --muted:#667085; --line:#e4e7ec; --input-bg:#ffffff;
+    --badge-bg:#fee2e2; --badge-ink:#991b1b;
+    --ok-bg:#e7f8ec; --ok-ink:#14632e;
+    --low-bg:#fff4e0; --low-ink:#9a5b00;
+    --out-bg:#ffe9e9; --out-ink:#a11c1c;
+    --th-bg:#f8f9fc; --media-bg:#f4f5f7;
+    --pill-bg:#ffffff; --trust-bg:#ffffff; --nav-ink:#475467;
+    --shadow:0 2px 6px rgba(16,24,40,.05);
+  }}
+  [data-theme="dark"] {{
+    --brand:#3b82f6; --brand-dark:#2563eb; --price:#60a5fa;
+    --bg:#0b1220; --card:#121b2e; --surface:#18233a; --header:#0e1729;
+    --ink:#f1f5f9; --muted:#94a3b8; --line:#24324d; --input-bg:#18233a;
+    --badge-bg:#172a4f; --badge-ink:#93c5fd;
+    --ok-bg:#0d2b20; --ok-ink:#4ade80;
+    --low-bg:#2e240c; --low-ink:#fbbf24;
+    --out-bg:#31141a; --out-ink:#f87171;
+    --th-bg:#18233a; --media-bg:#162033;
+    --pill-bg:#121b2e; --trust-bg:#0e1729; --nav-ink:#cbd5e1;
+    --shadow:0 4px 14px rgba(0,0,0,.32);
+  }}
   * {{ box-sizing:border-box; }}
-  body {{ font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.5; }}
-  header {{ background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; }}
-  .topbar {{ max-width:1180px; margin:0 auto; padding:12px 18px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }}
-  .logo {{ display:flex; align-items:center; gap:10px; font-size:19px; font-weight:800; color:var(--ink); text-decoration:none; line-height:1.15; }}
-  .logo img {{ width:42px; height:42px; border-radius:10px; object-fit:cover; background:#000; border:1px solid #e2e8f0; }}
+  body {{ font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); margin:0; line-height:1.5; transition:background .15s, color .15s; }}
+  header {{ background:var(--header); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20; }}
+  .topbar {{ max-width:1180px; margin:0 auto; padding:10px 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; }}
+  .logo {{ display:flex; align-items:center; gap:10px; font-size:18px; font-weight:800; color:var(--ink); text-decoration:none; line-height:1.15; }}
+  .logo img {{ width:42px; height:42px; border-radius:10px; object-fit:cover; background:#000; border:1px solid var(--line); }}
   .logo small {{ display:block; font-size:11px; font-weight:500; color:var(--muted); }}
-  nav {{ display:flex; flex-wrap:wrap; gap:12px; align-items:center; }}
-  .nav-link {{ color:var(--brand); text-decoration:none; font-weight:600; font-size:14px; white-space:nowrap; }}
+  nav {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; }}
+  .nav-link {{ color:var(--price); text-decoration:none; font-weight:600; font-size:14px; white-space:nowrap; }}
   .nav-link:hover {{ text-decoration:underline; }}
-  .user-pill {{ background:#e8f0ff; color:#1a41c7; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }}
-  .guest-pill {{ background:#f2f4f7; color:#475467; padding:3px 10px; border-radius:999px; font-size:12px; }}
-  .wrap {{ max-width:1180px; margin:0 auto; padding:20px 18px 40px; }}
+  .theme-switch {{ display:flex; align-items:center; gap:3px; background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:2px; }}
+  .theme-btn {{ background:transparent; border:0; border-radius:999px; width:28px; height:28px; padding:0; display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:14px; opacity:.65; }}
+  .theme-btn:hover {{ background:var(--card); opacity:1; }}
+  .theme-btn.active {{ background:var(--brand); opacity:1; }}
+  .user-pill {{ background:var(--badge-bg); color:var(--badge-ink); padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }}
+  .guest-pill {{ background:var(--surface); color:var(--muted); padding:3px 10px; border-radius:999px; font-size:12px; border:1px solid var(--line); }}
+  .wrap {{ max-width:1180px; margin:0 auto; padding:18px 18px 40px; }}
   h1 {{ font-size:24px; margin:4px 0 12px; }}
   h2 {{ font-size:18px; margin:20px 0 10px; }}
-  .panel {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:16px; box-shadow:0 2px 6px rgba(16,24,40,.04); }}
+  .panel {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:16px; box-shadow:var(--shadow); }}
   .grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:14px; }}
-  .card {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; box-shadow:0 2px 6px rgba(16,24,40,.04); }}
-  .prod-media {{ height:150px; border-radius:10px; overflow:hidden; background:#f2f5fc; display:flex; align-items:center; justify-content:center; margin-bottom:10px; border:1px solid #edf0f7; }}
+  .card {{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; box-shadow:var(--shadow); }}
+  .prod-media {{ height:150px; border-radius:10px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; margin-bottom:10px; border:1px solid var(--line); }}
   .prod-media img {{ width:100%; height:100%; object-fit:contain; padding:6px; }}
-  .item-hero-media {{ height:260px; max-width:380px; border-radius:14px; overflow:hidden; background:#f2f5fc; display:flex; align-items:center; justify-content:center; border:1px solid var(--line); margin-bottom:14px; }}
+  .item-hero-media {{ height:260px; max-width:380px; border-radius:14px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; border:1px solid var(--line); margin-bottom:14px; }}
   .item-hero-media img {{ width:100%; height:100%; object-fit:contain; padding:10px; }}
-  .media-fallback {{ width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:46px; background:linear-gradient(135deg,#eef3ff,#f8fafc); }}
+  .media-fallback {{ width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:46px; background:var(--media-bg); }}
   .item-hero-media .media-fallback {{ font-size:80px; }}
   .card h3 {{ font-size:16px; margin:0 0 4px; }}
   .card h3 a {{ color:var(--ink); text-decoration:none; }}
-  .card h3 a:hover {{ color:var(--brand); }}
-  .price {{ font-size:18px; font-weight:800; color:var(--brand-dark); }}
+  .card h3 a:hover {{ color:var(--price); }}
+  .price {{ font-size:18px; font-weight:800; color:var(--price); }}
   .muted {{ color:var(--muted); font-size:12px; }}
-  .badge {{ display:inline-block; background:#eef2ff; color:#1e40af; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; }}
-  .badge-ok {{ background:#e7f8ec; color:#14632e; }}
-  .badge-low {{ background:#fff4e0; color:#9a5b00; }}
-  .badge-out {{ background:#ffe9e9; color:#a11c1c; }}
+  .badge {{ display:inline-block; background:var(--badge-bg); color:var(--badge-ink); padding:2px 9px; border-radius:999px; font-size:12px; font-weight:600; }}
+  .badge-ok {{ background:var(--ok-bg); color:var(--ok-ink); }}
+  .badge-low {{ background:var(--low-bg); color:var(--low-ink); }}
+  .badge-out {{ background:var(--out-bg); color:var(--out-ink); }}
   .pills {{ display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 18px; }}
-  .pill {{ padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:#fff; color:var(--ink); text-decoration:none; font-size:13px; font-weight:600; }}
+  .pill {{ padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:var(--pill-bg); color:var(--ink); text-decoration:none; font-size:13px; font-weight:600; }}
   .pill.active {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
   button, .btn {{ display:inline-block; background:var(--brand); color:#fff; border:0; border-radius:9px; padding:8px 14px; font-size:13px; font-weight:700; cursor:pointer; text-decoration:none; text-align:center; }}
   button:hover, .btn:hover {{ background:var(--brand-dark); }}
-  button:disabled {{ background:#cbd5e1; cursor:not-allowed; }}
-  .btn-gray {{ background:#667085; }}
-  .btn-green {{ background:#14632e; }}
-  .btn-red {{ background:#b42318; }}
-  input[type=text], input[type=search], select, textarea {{ padding:8px 10px; border:1px solid #cbd5e1; border-radius:9px; font-family:inherit; font-size:14px; }}
-  table {{ width:100%; border-collapse:collapse; background:#fff; border-radius:12px; overflow:hidden; border:1px solid var(--line); margin-bottom:18px; }}
+  button:disabled {{ background:#3f4654; color:#9aa4b2; cursor:not-allowed; }}
+  .btn-gray {{ background:#475467; }}
+  .btn-green {{ background:#15803d; }}
+  .btn-green:hover {{ background:#166534; }}
+  .btn-red {{ background:#b91c1c; }}
+  input[type=text], input[type=search], select, textarea {{ padding:8px 10px; border:1px solid var(--line); border-radius:9px; font-family:inherit; font-size:14px; background:var(--input-bg); color:var(--ink); }}
+  table {{ width:100%; border-collapse:collapse; background:var(--card); border-radius:12px; overflow:hidden; border:1px solid var(--line); margin-bottom:18px; }}
   th, td {{ padding:10px 12px; border-bottom:1px solid var(--line); text-align:right; font-size:14px; vertical-align:top; }}
-  th {{ background:#f2f5ff; }}
+  th {{ background:var(--th-bg); }}
   .alert {{ padding:10px 14px; border-radius:10px; margin-bottom:14px; font-size:14px; }}
-  .alert.ok {{ background:#e7f8ec; color:#14632e; }}
-  .alert.err {{ background:#ffe9e9; color:#8a1c1c; }}
+  .alert.ok {{ background:var(--ok-bg); color:var(--ok-ink); }}
+  .alert.err {{ background:var(--out-bg); color:var(--out-ink); }}
   .row {{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }}
   .fab-wrap {{ position:fixed; left:14px; bottom:18px; display:flex; flex-direction:column; gap:8px; z-index:30; }}
-  .fab {{ width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:999px; color:#fff; text-decoration:none; font-size:20px; box-shadow:0 4px 12px rgba(0,0,0,.2); }}
+  .fab {{ width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:999px; color:#fff; text-decoration:none; font-size:20px; box-shadow:0 4px 12px rgba(0,0,0,.35); }}
   .fab-wa {{ background:#16a34a; }}
   .fab-tg {{ background:#229ed9; }}
-  .trust-bar {{ display:flex; flex-wrap:wrap; justify-content:center; gap:18px; background:#fff; border-bottom:1px solid var(--line); padding:8px 14px; font-size:12px; font-weight:600; color:#334155; }}
+  .trust-bar {{ display:flex; flex-wrap:wrap; justify-content:center; gap:18px; background:var(--trust-bg); border-bottom:1px solid var(--line); padding:8px 14px; font-size:12px; font-weight:600; color:var(--nav-ink); }}
   .card-actions {{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }}
   .card-actions form {{ margin:0; }}
   .card-actions button, .card-actions .btn {{ width:100%; padding:8px 6px; font-size:12.5px; }}
   .pager {{ display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px; margin:22px 0 8px; }}
-  .pager a, .pager span {{ padding:7px 14px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); text-decoration:none; font-size:13px; font-weight:700; }}
+  .pager a, .pager span {{ padding:7px 14px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); text-decoration:none; font-size:13px; font-weight:700; }}
   .pager span.cur {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
   .mini-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; margin-bottom:16px; }}
-  .mini-card {{ background:#fff; border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:6px; box-shadow:0 1px 4px rgba(16,24,40,.04); }}
-  .mini-media {{ height:105px; border-radius:8px; overflow:hidden; background:#f2f5fc; display:flex; align-items:center; justify-content:center; margin-bottom:4px; }}
+  .mini-card {{ background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:6px; box-shadow:var(--shadow); }}
+  .mini-media {{ height:105px; border-radius:8px; overflow:hidden; background:var(--media-bg); display:flex; align-items:center; justify-content:center; margin-bottom:4px; }}
   .mini-media img {{ width:100%; height:100%; object-fit:contain; }}
   .section-head {{ display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px; }}
   .section-head h2 {{ margin:0; }}
-  .mobile-nav {{ display:none; position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--line); z-index:40; justify-content:space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow:0 -2px 10px rgba(16,24,40,.06); }}
-  .mobile-nav a {{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:#475467; text-decoration:none; padding:2px 8px; }}
-  .mobile-nav a.active {{ color:var(--brand); }}
+  .mobile-nav {{ display:none; position:fixed; bottom:0; left:0; right:0; background:var(--header); border-top:1px solid var(--line); z-index:40; justify-content:space-around; padding:6px 4px calc(6px + env(safe-area-inset-bottom)); box-shadow:0 -2px 12px rgba(0,0,0,.2); }}
+  .mobile-nav a {{ display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; font-weight:700; color:var(--nav-ink); text-decoration:none; padding:2px 8px; }}
+  .mobile-nav a.active {{ color:var(--price); }}
   footer {{ margin-top:34px; padding:16px 0 24px; border-top:1px solid var(--line); text-align:center; color:var(--muted); font-size:13px; }}
+  footer strong {{ color:var(--ink); }}
   @media (max-width: 720px) {{
-    .desktop-nav {{ display:none; }}
+    .desktop-nav {{ display:none !important; }}
     .mobile-nav {{ display:flex; }}
+    .guest-pill {{ display:none; }}
     .wrap {{ padding:14px 12px 92px; }}
     .mini-grid {{ display:flex; overflow-x:auto; scroll-snap-type:x mandatory; gap:10px; padding-bottom:6px; -webkit-overflow-scrolling:touch; }}
     .mini-card {{ min-width:190px; max-width:190px; scroll-snap-align:start; flex:0 0 auto; }}
@@ -315,6 +367,11 @@ def _layout(
       <a class="nav-link" href="/store/orders">📦 طلباتي</a>
     </span>
     {user_html}
+    <div class="theme-switch" role="group" aria-label="تغيير المظهر">
+      <button type="button" class="theme-btn" data-set-theme="crimson" title="داكن أحمر">🔴</button>
+      <button type="button" class="theme-btn" data-set-theme="light" title="فاتح">☀️</button>
+      <button type="button" class="theme-btn" data-set-theme="dark" title="داكن أزرق">🌙</button>
+    </div>
   </nav>
 </div></header>
 <div class="trust-bar">
@@ -326,9 +383,27 @@ def _layout(
 {body}
 <footer>
   <div style="margin-bottom:6px">📞 خدمة العملاء: <a class="nav-link" href="tel:777729304" dir="ltr">777729304</a> &nbsp;|&nbsp; <a class="nav-link" href="tel:771499499" dir="ltr">771499499</a></div>
-  {html.escape(settings.store_name)} — تطوير النظام: <strong style="color:#172033">م عبدالوهاب عامر</strong>
+  {html.escape(settings.store_name)} — تطوير النظام: <strong>م عبدالوهاب عامر</strong>
 </footer>
 </div>
+<script>
+  (function(){{
+    var btns = document.querySelectorAll('[data-set-theme]');
+    function sync(t){{
+      btns.forEach(function(b){{ b.classList.toggle('active', b.getAttribute('data-set-theme') === t); }});
+    }}
+    var cur = document.documentElement.getAttribute('data-theme') || 'crimson';
+    sync(cur);
+    btns.forEach(function(b){{
+      b.addEventListener('click', function(){{
+        var t = b.getAttribute('data-set-theme');
+        document.documentElement.setAttribute('data-theme', t);
+        try {{ localStorage.setItem('store_theme', t); }} catch(e) {{}}
+        sync(t);
+      }});
+    }});
+  }})();
+</script>
 <nav class="mobile-nav" aria-label="التنقل السريع">
   <a href="/store">🏠<span>الرئيسية</span></a>
   <a href="/store/bundles">🎁<span>الباقات</span></a>
@@ -530,7 +605,7 @@ async def store_home(
                 f'<span class="badge">⭐ الأكثر مبيعاً</span>'
                 f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
                 f'<div class="muted">{html.escape(p["brand"])}</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--brand-dark)">{_fmt_price_html(p["price_usd"])}</b>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--price)">{_fmt_price_html(p["price_usd"])}</b>'
                 f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">عرض ←</a></div></div>'
                 for p in best_sellers
             )
@@ -543,7 +618,7 @@ async def store_home(
                 f'<span class="badge badge-low">🔥 كمية محدودة</span>'
                 f'<div style="font-weight:700;margin-top:6px"><a class="nav-link" style="color:var(--ink)" href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"][:44])}</a></div>'
                 f'<div class="muted">اطلب الآن قبل النفاد</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--brand-dark)">{_fmt_price_html(p["price_usd"])}</b>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--price)">{_fmt_price_html(p["price_usd"])}</b>'
                 f'<a class="nav-link" href="/store/item/{html.escape(p["sku"])}" style="font-size:12px">عرض ←</a></div></div>'
                 for p in low_offers
             )
@@ -551,17 +626,17 @@ async def store_home(
 
         if bundles_preview:
             bd_cards = "".join(
-                f'<div class="mini-card" style="background:#f8faff;border-color:#c7d7fe"><div><span class="badge">🎁 باقة جاهزة</span>'
+                f'<div class="mini-card" style="border-color:var(--brand)"><div><span class="badge">🎁 باقة جاهزة</span>'
                 f'<div style="font-weight:800;margin-top:6px">{html.escape(b["name"])}</div>'
                 f'<div class="muted">{html.escape(b.get("note", ""))}</div></div>'
-                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--brand-dark)">{_fmt_price_html(b["total_usd"])}</b>'
+                f'<div class="row" style="justify-content:space-between;margin-top:4px"><b style="color:var(--price)">{_fmt_price_html(b["total_usd"])}</b>'
                 f'<a class="nav-link" href="/store/bundles" style="font-size:12px">التفاصيل ←</a></div></div>'
                 for b in bundles_preview
             )
             showcase_html += f'<div class="section-head"><h2>🎁 باقات جاهزة مقترحة</h2><a class="nav-link" href="/store/bundles">عرض الكل ←</a></div><div class="mini-grid">{bd_cards}</div>'
 
     missing_box = """
-<div class="panel" style="margin-top:26px;background:#fffaf0;border-color:#fde68a">
+<div class="panel" style="margin-top:26px;border-color:var(--brand)">
   <h2 style="margin-top:0">🔎 لم تجد المنتج الذي تبحث عنه؟</h2>
   <p class="muted" style="margin-top:0">اكتب اسم الجهاز أو القطعة التي تريدها وسنعمل على توفيرها لك والتواصل معك!</p>
   <form method="post" action="/store/request-missing" class="row">
@@ -712,7 +787,7 @@ async def store_policies(request: Request):
     )
     body = (
         f"<h1>❓ السياسات والأسئلة الشائعة</h1>"
-        f'<div class="panel" style="background:#eef4ff;border-color:#c7d7fe">'
+        f'<div class="panel" style="border-color:var(--brand)">'
         f'📞 <b>تواصل مع خدمة عملاء {html.escape(settings.store_name)}:</b> '
         f'<a class="nav-link" href="tel:777729304" dir="ltr">777729304</a> &nbsp;|&nbsp; '
         f'<a class="nav-link" href="tel:771499499" dir="ltr">771499499</a>'
