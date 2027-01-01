@@ -94,7 +94,7 @@ def _tabs_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(TAB_BACK), KeyboardButton(TAB_HIDE)],
         ],
         resize_keyboard=True,
-        is_persistent=False,
+        is_persistent=True,
     )
 
 
