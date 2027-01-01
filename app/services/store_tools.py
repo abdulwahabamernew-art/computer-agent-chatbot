@@ -278,7 +278,7 @@ def add_to_cart(db: Session, customer: Customer, sku: str, qty: int = 1) -> dict
     if new_qty > product.stock_qty:
         return {
             "ok": False,
-            "error": f"الكمية المتوفرة من {product.name} هي {product.stock_qty} فقط.",
+            "error": f"الكمية المطلوبة من {product.name} غير متوفرة حالياً بالمخزون. يمكنك تقليل الكمية أو التواصل معنا لتأمينها.",
         }
 
     if item:
@@ -343,7 +343,7 @@ def create_order_from_cart(
         if r.product.stock_qty < r.qty:
             return {
                 "ok": False,
-                "error": f"الكمية المتوفرة من {r.product.name} غير كافية حاليًا (المتوفر: {r.product.stock_qty}).",
+                "error": f"الكمية المطلوبة من {r.product.name} غير متوفرة حالياً بالمخزون.",
             }
         total += r.product.price_usd * r.qty
 

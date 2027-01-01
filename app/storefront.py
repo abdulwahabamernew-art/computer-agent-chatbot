@@ -264,17 +264,17 @@ async def store_home(request: Request, q: str = "", category: str = "", in_stock
     cards = ""
     for p in products:
         if p.stock_qty <= 0:
-            stock_badge = '<span class="badge badge-out">نفد مؤقتاً</span>'
+            stock_badge = '<span class="badge badge-out">غير متوفر حالياً</span>'
             add_btn = '<button disabled>غير متوفر</button>'
         elif p.stock_qty <= 3:
-            stock_badge = f'<span class="badge badge-low">متبقي {p.stock_qty} فقط</span>'
+            stock_badge = '<span class="badge badge-low">كمية محدودة</span>'
             add_btn = (
                 f'<form method="post" action="/store/cart/add">'
                 f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
                 f'<button type="submit">➕ أضف للسلة</button></form>'
             )
         else:
-            stock_badge = f'<span class="badge badge-ok">متوفر ({p.stock_qty})</span>'
+            stock_badge = '<span class="badge badge-ok">متوفر</span>'
             add_btn = (
                 f'<form method="post" action="/store/cart/add">'
                 f'<input type="hidden" name="sku" value="{html.escape(p.sku)}">'
@@ -348,13 +348,18 @@ async def store_item_detail(sku: str, request: Request):
     else:
         action = '<span class="badge badge-out">نفد من المخزون حالياً</span>'
 
+    avail_txt = (
+        "غير متوفر حالياً"
+        if p.stock_qty <= 0
+        else ("كمية محدودة — اطلب الآن" if p.stock_qty <= 3 else "متوفر")
+    )
     body = f"""
 <p><a class="nav-link" href="/store">→ العودة للمنتجات</a></p>
 {_alerts_html(request)}
 <div class="panel">
   <span class="badge">{html.escape(_CAT_LABELS.get(p.category, p.category))}</span>
   <h1 style="margin-top:8px">{html.escape(p.name)}</h1>
-  <div class="muted">الماركة: {html.escape(p.brand)} | الكود: <b>{html.escape(p.sku)}</b> | الضمان: {p.warranty_months} شهراً | المتوفر: {p.stock_qty}</div>
+  <div class="muted">الماركة: {html.escape(p.brand)} | الكود: <b>{html.escape(p.sku)}</b> | الضمان: {p.warranty_months} شهراً | الحالة: {avail_txt}</div>
   <div class="price" style="font-size:24px;margin:14px 0">{_fmt_price_html(p.price_usd)}</div>
   <p>{html.escape(p.description or 'لا يوجد وصف تفصيلي إضافي.')}</p>
   {action}
@@ -387,7 +392,7 @@ async def store_bundles(request: Request):
 
     low_html = "".join(
         f'<div class="card"><div><h3><a href="/store/item/{html.escape(p["sku"])}">{html.escape(p["name"])}</a></h3>'
-        f'<div class="muted">متبقي {p["stock_qty"]} فقط</div></div>'
+        f'<div class="muted">كمية محدودة — اطلب الآن</div></div>'
         f'<div class="price">{_fmt_price_html(p["price_usd"])}</div></div>'
         for p in (offers.get("low_stock") or [])[:6]
     )

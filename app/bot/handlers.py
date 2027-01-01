@@ -319,9 +319,20 @@ def _format_tracking_text(t: dict) -> str:
     lines.append(f"\n💰 **الإجمالي:** {_fmt_price(t['total_usd'])}")
     return "\n".join(lines)
 
+def _availability_label(stock_qty: int | None) -> str:
+    """Customer-safe availability label (never exposes exact inventory counts)."""
+    if stock_qty is None:
+        return ""
+    if stock_qty <= 0:
+        return "غير متوفر حالياً"
+    if stock_qty <= 3:
+        return "كمية محدودة"
+    return "متوفر"
+
+
 def _format_product_line(p: dict, rank: int | None = None) -> str:
     medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank or 0, "•")
-    stock = f"المتوفر: {p['stock_qty']}" if p.get("stock_qty") is not None else ""
+    stock = _availability_label(p.get("stock_qty"))
     return f"{medal} **{p['name']}** (`{p['sku']}`)\n   💲 {_fmt_price(p['price_usd'])}" + (f" | {stock}" if stock else "")
 
 
@@ -352,7 +363,7 @@ def _format_offers(data: dict) -> str:
     if data.get("low_stock"):
         lines.append("⏳ **قطع قاربت على النفاد — احجز قطعتك الآن:**")
         for p in data["low_stock"]:
-            lines.append(f"• **{p['name']}** (`{p['sku']}`) — ${p['price_usd']} | باقي {p['stock_qty']} فقط")
+            lines.append(f"• **{p['name']}** (`{p['sku']}`) — ${p['price_usd']} | كمية محدودة")
         lines.append("")
     if data.get("best_sellers"):
         lines.append("⭐ **الأكثر طلباً هذا الموسم:**")
@@ -912,7 +923,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             for p in products:
                 lines.append(
                     f"• **{p['name']}** (`{p['sku']}`)\n"
-                    f"  💰 {_fmt_price(p['price_usd'])} | المتوفر: {p['stock_qty']}"
+                    f"  💰 {_fmt_price(p['price_usd'])} | {_availability_label(p.get('stock_qty'))}"
                 )
             kb_rows = [
                 [InlineKeyboardButton(f"➕ أضف للسلة: {p['name'][:22]} (${p['price_usd']})", callback_data=f"add:{p['sku']}")]
@@ -982,7 +993,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 return
             lines = [f"📦 أبرز المنتجات المتوفرة في قسم **{category}**:"]
             for p in products:
-                lines.append(f"• **{p['name']}** (`{p['sku']}`)\n  ${p['price_usd']} | المتوفر: {p['stock_qty']}")
+                lines.append(f"• **{p['name']}** (`{p['sku']}`)\n  ${p['price_usd']} | {_availability_label(p.get('stock_qty'))}")
             await query.message.reply_text(
                 "\n".join(lines),
                 reply_markup=_append_menu_row(_product_actions_keyboard(products)),
@@ -1251,7 +1262,7 @@ async def _handle_tab_tap(update: Update, context: ContextTypes.DEFAULT_TYPE, cu
             return True
         lines = [f"📦 أبرز المنتجات المتوفرة في قسم **{tab}**:"]
         for p in products:
-            lines.append(f"• **{p['name']}** (`{p['sku']}`)\n  ${p['price_usd']} | المتوفر: {p['stock_qty']}")
+            lines.append(f"• **{p['name']}** (`{p['sku']}`)\n  ${p['price_usd']} | {_availability_label(p.get('stock_qty'))}")
         lines.append("\nاضغط «أضف للسلة» أسفل أي منتج، أو اسألني عن تفاصيله.")
         await update.message.reply_text(
             "\n".join(lines),
