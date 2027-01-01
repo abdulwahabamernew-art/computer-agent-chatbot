@@ -3,7 +3,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from telegram import Update
 
 from app.admin_panel import router as admin_router
@@ -79,6 +79,7 @@ async def health():
 @app.post("/webhook")
 async def telegram_webhook(
     request: Request,
+    background_tasks: BackgroundTasks,
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
 ):
     if settings.webhook_secret and x_telegram_bot_api_secret_token != settings.webhook_secret:
@@ -98,5 +99,6 @@ async def telegram_webhook(
             _seen_update_ids.popitem(last=False)
 
     update = Update.de_json(payload, tg_app.bot)
-    await tg_app.process_update(update)
+    # Process asynchronously so Telegram gets 200 OK immediately (avoids retries on Render cold starts)
+    background_tasks.add_task(tg_app.process_update, update)
     return {"ok": True}
